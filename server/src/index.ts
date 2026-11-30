@@ -3,12 +3,16 @@ import cors from 'cors';
 import helmet from 'helmet';
 import dotenv from 'dotenv';
 import apiRoutes from './routes/api.routes';
+import { connectDB } from './config/db';
 
 dotenv.config();
 
 const app: Application = express();
 const PORT = process.env.PORT || 5000;
 const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:3000';
+
+// Connect to MongoDB
+connectDB();
 
 // Security Headers via Helmet
 app.use(helmet({

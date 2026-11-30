@@ -15,11 +15,8 @@ type UserRole =
 
 const ROLES: UserRole[] = [
   "Student",
-  "Kitchen Staff",
   "Mess Manager",
   "Mess Administrator",
-  "Finance Officer",
-  "Administrator",
 ];
 
 const ROLE_DETAILS: Record<UserRole, { placeholder: string; defaultId: string }> = {
@@ -32,8 +29,8 @@ const ROLE_DETAILS: Record<UserRole, { placeholder: string; defaultId: string }>
     defaultId: "KS-304",
   },
   "Mess Manager": {
-    placeholder: "Enter Mess Manager ID",
-    defaultId: "MM-108",
+    placeholder: "Enter Mess Manager ID (e.g. MM-101)",
+    defaultId: "MM-101",
   },
   "Mess Administrator": {
     placeholder: "Enter Mess Administrator ID",
@@ -156,6 +153,16 @@ export default function LoginPage() {
         }
       }
 
+      // Store user details for portal personalization
+      if (typeof window !== "undefined") {
+        localStorage.setItem("lpu_user_role", data.user.role);
+        localStorage.setItem("lpu_user_id", data.user.userId);
+        localStorage.setItem("lpu_user_name", data.user.name || "");
+        if (data.user.diningHallId) {
+          localStorage.setItem("lpu_user_hall_id", data.user.diningHallId);
+        }
+      }
+
       if (data.user.role === "Student") {
         router.push("/student/dashboard");
         return;
@@ -163,6 +170,11 @@ export default function LoginPage() {
 
       if (data.user.role === "Mess Administrator") {
         router.push("/mess-admin/dashboard");
+        return;
+      }
+
+      if (data.user.role === "Mess Manager") {
+        router.push("/mess-manager/dashboard");
         return;
       }
 

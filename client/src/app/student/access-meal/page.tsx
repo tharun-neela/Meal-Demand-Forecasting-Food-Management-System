@@ -1,9 +1,19 @@
 "use client";
 
-import { useState, useRef, useEffect, useCallback } from "react";
+import React, { useState, useRef, useEffect, useCallback, memo } from "react";
 import Link from "next/link";
-import jsQR from "jsqr";
 import styles from "./accessMeal.module.css";
+import PerformanceProfiler from "@/components/PerformanceProfiler";
+
+// Dynamic jsQR loader to avoid bundling heavy CV library into initial page entry chunk
+let jsQRInstance: typeof import("jsqr").default | null = null;
+const loadJsQR = async () => {
+  if (!jsQRInstance) {
+    const mod = await import("jsqr");
+    jsQRInstance = mod.default || mod;
+  }
+  return jsQRInstance;
+};
 
 interface AttendanceRecord {
   id: string;
@@ -31,6 +41,38 @@ interface MealServiceStatus {
     timing: string;
   } | null;
 }
+
+// Memoized attendance card component to avoid unnecessary list re-renders
+const AttendanceRecordCard = memo(function AttendanceRecordCard({
+  item,
+}: {
+  item: AttendanceRecord;
+}) {
+  return (
+    <div className={styles.recentCard}>
+      <div className={styles.recentLeft}>
+        <div className={styles.recentMealIcon}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <circle cx="12" cy="12" r="10" />
+            <polyline points="12 6 12 12 16 14" />
+          </svg>
+        </div>
+        <div>
+          <div className={styles.recentMealName}>{item.mealName}</div>
+          <div className={styles.recentMealMeta}>
+            {item.messHall} &bull; {item.timestamp}
+          </div>
+        </div>
+      </div>
+      <span className={styles.recentStatusVerified}>
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
+          <polyline points="20 6 9 17 4 12" />
+        </svg>
+        Recorded
+      </span>
+    </div>
+  );
+});
 
 // Helper to determine whether mess is currently open or closed based on real time
 function getCurrentMealStatus(): MealServiceStatus {
@@ -466,9 +508,15 @@ export default function AccessMealPage() {
             canvas.height = cropTarget;
           }
 
+          const qrDecoder = jsQRInstance;
+          if (!qrDecoder) {
+            scheduleNext();
+            return;
+          }
+
           ctx.drawImage(video, cropX, cropY, cropSize, cropSize, 0, 0, cropTarget, cropTarget);
           const cropImgData = ctx.getImageData(0, 0, cropTarget, cropTarget);
-          let code = jsQR(cropImgData.data, cropTarget, cropTarget, {
+          let code = qrDecoder(cropImgData.data, cropTarget, cropTarget, {
             inversionAttempts: "attemptBoth",
           });
 
@@ -485,7 +533,7 @@ export default function AccessMealPage() {
 
             ctx.drawImage(video, 0, 0, fullW, fullH);
             const fullImgData = ctx.getImageData(0, 0, fullW, fullH);
-            code = jsQR(fullImgData.data, fullW, fullH, {
+            code = qrDecoder(fullImgData.data, fullW, fullH, {
               inversionAttempts: "attemptBoth",
             });
           }
@@ -527,6 +575,9 @@ export default function AccessMealPage() {
     }
 
     try {
+      // Lazy-load jsQR in background when user activates scanner
+      await loadJsQR();
+
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
       }
@@ -604,7 +655,8 @@ export default function AccessMealPage() {
   };
 
   return (
-    <div className={styles.pageContainer}>
+    <PerformanceProfiler id="StudentAccessMealPage">
+      <div className={styles.pageContainer}>
       {/* Active Service Context Pill */}
       <div className={styles.headerContext}>
         {mealStatus.isOpen && mealStatus.activeMeal ? (
@@ -920,13 +972,13 @@ export default function AccessMealPage() {
             </div>
 
             <div className={styles.successActionsRow}>
-              <Link href="/student/feedback" className={styles.feedbackSuccessBtn} id="popup-give-feedback-btn">
+              <Link href="/student/feedback" prefetch={true} className={styles.feedbackSuccessBtn} id="popup-give-feedback-btn">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
                 </svg>
                 <span>Give Feedback</span>
               </Link>
-              <Link href="/student/history" className={styles.historySuccessBtn} id="popup-view-history-btn">
+              <Link href="/student/history" prefetch={true} className={styles.historySuccessBtn} id="popup-view-history-btn">
                 View Meal History &rarr;
               </Link>
               <button
@@ -955,7 +1007,7 @@ export default function AccessMealPage() {
             <div className={styles.feedbackBannerSubtitle}>Rate taste, hygiene, or submit feedback to the mess team</div>
           </div>
         </div>
-        <Link href="/student/feedback" className={styles.feedbackBannerBtn} id="give-feedback-btn">
+        <Link href="/student/feedback" prefetch={true} className={styles.feedbackBannerBtn} id="give-feedback-btn">
           <span>Give Feedback</span>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
             <polyline points="9 18 15 12 9 6" />
@@ -970,6 +1022,7 @@ export default function AccessMealPage() {
             <span className={styles.recentHistoryTitle}>Recent Attendance Scans</span>
             <Link
               href="/student/history"
+              prefetch={true}
               style={{ fontSize: "0.82rem", color: "#f36f21", fontWeight: 600, textDecoration: "none" }}
             >
               View Full History
@@ -977,31 +1030,11 @@ export default function AccessMealPage() {
           </div>
 
           {recentRecords.map((item) => (
-            <div key={item.id} className={styles.recentCard}>
-              <div className={styles.recentLeft}>
-                <div className={styles.recentMealIcon}>
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <circle cx="12" cy="12" r="10" />
-                    <polyline points="12 6 12 12 16 14" />
-                  </svg>
-                </div>
-                <div>
-                  <div className={styles.recentMealName}>{item.mealName}</div>
-                  <div className={styles.recentMealMeta}>
-                    {item.messHall} &bull; {item.timestamp}
-                  </div>
-                </div>
-              </div>
-              <span className={styles.recentStatusVerified}>
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
-                  <polyline points="20 6 9 17 4 12" />
-                </svg>
-                Recorded
-              </span>
-            </div>
+            <AttendanceRecordCard key={item.id} item={item} />
           ))}
         </section>
       )}
     </div>
+    </PerformanceProfiler>
   );
 }

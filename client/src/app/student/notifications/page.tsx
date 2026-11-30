@@ -36,12 +36,42 @@ export default function NotificationsPage() {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [activeTab, setActiveTab] = useState<FilterTab>("all");
 
-  // Sync notifications from shared storage on mount and storage events
+  // Sync notifications from shared storage and live backend API
   useEffect(() => {
-    setNotifications(getStoredNotifications());
+    const local = getStoredNotifications();
+    setNotifications(local);
+
+    // Fetch live notifications from backend API
+    const loadLiveNotifications = async () => {
+      try {
+        const storedHall = localStorage.getItem("lpu_user_hall_id") || "BH-01-M-1";
+        const res = await fetch(`http://localhost:5000/api/notifications?role=Student&hallId=${encodeURIComponent(storedHall)}`);
+        const json = await res.json();
+        if (json.success && Array.isArray(json.data) && json.data.length > 0) {
+          const apiItems: NotificationItem[] = json.data.map((item: any) => ({
+            id: item.notificationId,
+            category: item.category === "general" ? "announcement" : item.category,
+            title: item.title,
+            body: item.body,
+            time: item.time,
+            isRead: item.isRead || false,
+          }));
+
+          // Merge: Put live API notifications at top, preventing duplicates
+          const apiIds = new Set(apiItems.map((n) => n.id));
+          const uniqueLocal = local.filter((n) => !apiIds.has(n.id));
+          setNotifications([...apiItems, ...uniqueLocal]);
+        }
+      } catch (err) {
+        // Fallback silently to local items
+      }
+    };
+
+    loadLiveNotifications();
 
     const handleSync = () => {
       setNotifications(getStoredNotifications());
+      loadLiveNotifications();
     };
 
     window.addEventListener("notificationsUpdated", handleSync);

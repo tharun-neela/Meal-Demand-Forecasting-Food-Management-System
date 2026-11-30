@@ -1,3 +1,5 @@
+import { fetchAndSyncMenusFromServer, resolveAdminSyncedDishes } from "./menuSyncHelper";
+
 export interface MealCategory {
   category: string;
   items: string[];
@@ -1054,4 +1056,164 @@ export function getOverallMessStatus(
     label: "Mess is Closed",
   };
 }
+
+// ==========================================
+// SHARED LIVE MENU OVERRIDES / UPDATES LAYER
+// ==========================================
+
+export const MENU_OVERRIDES_STORAGE_KEY = "lpu_mess_menu_overrides_v1";
+
+export interface MenuOverrideEntry {
+  key: string; // `${dateKey}_${mealId}`
+  dateKey: string;
+  mealId: MealService["id"];
+  timing?: string;
+  highlight?: string;
+  sections?: MealCategory[];
+  updatedBy?: string;
+  updatedAt?: string;
+  updateNote?: string;
+}
+
+export function getStoredMenuOverrides(): Record<string, MenuOverrideEntry> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(MENU_OVERRIDES_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveMenuOverride(
+  entry: Omit<MenuOverrideEntry, "key">
+): Record<string, MenuOverrideEntry> {
+  if (typeof window === "undefined") return {};
+  const key = `${entry.dateKey}_${entry.mealId}`;
+  const current = getStoredMenuOverrides();
+  const next: Record<string, MenuOverrideEntry> = {
+    ...current,
+    [key]: {
+      ...entry,
+      key,
+      updatedAt: entry.updatedAt || new Date().toISOString(),
+    },
+  };
+  try {
+    localStorage.setItem(MENU_OVERRIDES_STORAGE_KEY, JSON.stringify(next));
+    window.dispatchEvent(new Event("messMenuUpdated"));
+  } catch (err) {
+    console.error("Failed to save menu override:", err);
+  }
+  return next;
+}
+
+export function removeMenuOverride(dateKey: string, mealId: MealService["id"]): void {
+  if (typeof window === "undefined") return;
+  const key = `${dateKey}_${mealId}`;
+  const current = getStoredMenuOverrides();
+  if (!(key in current)) return;
+  const { [key]: _removed, ...rest } = current;
+  try {
+    localStorage.setItem(MENU_OVERRIDES_STORAGE_KEY, JSON.stringify(rest));
+    window.dispatchEvent(new Event("messMenuUpdated"));
+  } catch (err) {
+    console.error("Failed to remove menu override:", err);
+  }
+}
+
+export interface EffectiveDateMenuInfo extends CalculatedDateInfo {
+  overrides: Partial<Record<MealService["id"], MenuOverrideEntry>>;
+  syncedSource?: { hostelId: string; weekId: string; weekLabel: string };
+}
+
+let lastMenuFetchTimestamp = 0;
+
+function triggerBackgroundMenuSyncIfNeeded(): void {
+  if (typeof window === "undefined") return;
+  const now = Date.now();
+  if (now - lastMenuFetchTimestamp < 15000) return;
+  lastMenuFetchTimestamp = now;
+  setTimeout(() => {
+    void fetchAndSyncMenusFromServer();
+  }, 0);
+}
+
+export function getEffectiveMenuForDate(
+  targetDate: Date,
+  todayDate?: Date
+): EffectiveDateMenuInfo {
+  triggerBackgroundMenuSyncIfNeeded();
+
+  const baseInfo = getMenuForDate(targetDate, todayDate);
+  const allOverrides = getStoredMenuOverrides();
+  const mealIds: MealService["id"][] = ["breakfast", "lunch", "snacks", "dinner"];
+
+  const dayOverrides: Partial<Record<MealService["id"], MenuOverrideEntry>> = {};
+  const clonedMeals = { ...baseInfo.dayMenu.meals };
+  let syncedSource: { hostelId: string; weekId: string; weekLabel: string } | undefined;
+
+  for (const mealId of mealIds) {
+    const baseMeal = clonedMeals[mealId];
+    const synced = resolveAdminSyncedDishes(baseInfo.dayMenu.dayShort, mealId);
+    const override = allOverrides[`${baseInfo.dateKey}_${mealId}`];
+
+    if (synced && !syncedSource) {
+      syncedSource = {
+        hostelId: synced.hostelId,
+        weekId: synced.weekId,
+        weekLabel: synced.weekLabel,
+      };
+    }
+
+    const overrideTs = override?.updatedAt ? new Date(override.updatedAt).getTime() : 0;
+    const syncedTs = synced?.updatedAt ? new Date(synced.updatedAt).getTime() : 0;
+    const useOverride = Boolean(override && (!synced || overrideTs >= syncedTs));
+
+    if (useOverride && override) {
+      dayOverrides[mealId] = override;
+      clonedMeals[mealId] = {
+        ...baseMeal,
+        timing: override.timing || baseMeal.timing,
+        highlight: override.highlight || baseMeal.highlight,
+        sections: override.sections || baseMeal.sections,
+      };
+    } else if (synced) {
+      clonedMeals[mealId] = {
+        ...baseMeal,
+        highlight:
+          synced.dishes.length > 0
+            ? synced.dishes.join(", ")
+            : "No dishes scheduled for this slot",
+        sections:
+          synced.dishes.length > 0
+            ? [
+                {
+                  category: `${synced.hostelId} · ${synced.weekId} (Admin Synced)`,
+                  items: synced.dishes,
+                },
+              ]
+            : [
+                {
+                  category: `${synced.hostelId} · ${synced.weekId}`,
+                  items: ["Menu slot cleared by Mess Admin"],
+                },
+              ],
+      };
+    }
+  }
+
+  return {
+    ...baseInfo,
+    dayMenu: {
+      ...baseInfo.dayMenu,
+      meals: clonedMeals,
+    },
+    overrides: dayOverrides,
+    syncedSource,
+  };
+}
+
 

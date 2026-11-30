@@ -5,6 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import styles from "./student.module.css";
+import PerformanceProfiler from "@/components/PerformanceProfiler";
 import {
   getStoredNotifications,
   getUnreadCount,
@@ -18,13 +19,13 @@ interface NavItem {
   icon: React.ReactNode;
 }
 
-// Consistent Title Case for all navigation items with large 24x24 icons for kitchen staff
+// Consistent Title Case for all navigation items matching Admin Portal style
 const NAV_ITEMS: NavItem[] = [
   {
     label: "Dashboard",
     href: "/student/dashboard",
     icon: (
-      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <rect width="7" height="9" x="3" y="3" rx="1" />
         <rect width="7" height="5" x="14" y="3" rx="1" />
         <rect width="7" height="9" x="14" y="12" rx="1" />
@@ -36,7 +37,7 @@ const NAV_ITEMS: NavItem[] = [
     label: "Menu",
     href: "/student/menu",
     icon: (
-      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2" />
         <path d="M7 2v20" />
         <path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7" />
@@ -47,7 +48,7 @@ const NAV_ITEMS: NavItem[] = [
     label: "Access Meal",
     href: "/student/access-meal",
     icon: (
-      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <rect width="5" height="5" x="3" y="3" rx="1" />
         <rect width="5" height="5" x="16" y="3" rx="1" />
         <rect width="5" height="5" x="3" y="16" rx="1" />
@@ -67,7 +68,7 @@ const NAV_ITEMS: NavItem[] = [
     label: "Meal History",
     href: "/student/history",
     icon: (
-      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
         <path d="M3 3v5h5" />
         <polyline points="12 7 12 12 15 15" />
@@ -78,7 +79,7 @@ const NAV_ITEMS: NavItem[] = [
     label: "Meal Analytics",
     href: "/student/analytics",
     icon: (
-      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <path d="M3 3v18h18" />
         <path d="m19 9-5 5-4-4-3 3" />
         <circle cx="19" cy="9" r="1" />
@@ -89,7 +90,7 @@ const NAV_ITEMS: NavItem[] = [
     label: "Notifications",
     href: "/student/notifications",
     icon: (
-      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
         <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
       </svg>
@@ -99,7 +100,7 @@ const NAV_ITEMS: NavItem[] = [
     label: "Feedback",
     href: "/student/feedback",
     icon: (
-      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
         <path d="M8 10h.01" />
         <path d="M12 10h.01" />
@@ -111,7 +112,7 @@ const NAV_ITEMS: NavItem[] = [
     label: "Change Mess",
     href: "/student/change-mess",
     icon: (
-      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <path d="m16 3 4 4-4 4" />
         <path d="M20 7H4" />
         <path d="m8 21-4-4 4-4" />
@@ -123,7 +124,7 @@ const NAV_ITEMS: NavItem[] = [
     label: "Profile",
     href: "/student/profile",
     icon: (
-      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
         <circle cx="12" cy="7" r="4" />
       </svg>
@@ -382,7 +383,8 @@ export default function StudentLayout({
   };
 
   return (
-    <div className={styles.studentContainer}>
+    <PerformanceProfiler id="StudentLayout">
+      <div className={styles.studentContainer}>
       {!isAuthorized && (
         <div className={styles.authGateOverlay} aria-modal="true" role="dialog">
           <div className={styles.authGateCard}>
@@ -517,6 +519,9 @@ export default function StudentLayout({
 
         {/* 11 Navigation Slider Items in Title Case */}
         <nav className={styles.navSection}>
+          {(!isCollapsed || isMobileDrawerOpen) && (
+            <div className={styles.navGroupTitle}>MAIN MENU</div>
+          )}
           {NAV_ITEMS.map((item) => {
             const isActive = pathname === item.href;
             const isNotif = item.href === "/student/notifications";
@@ -659,6 +664,7 @@ export default function StudentLayout({
                         <Link
                           key={item.id ? `${item.href}-${item.id}` : item.href}
                           href={item.href}
+                          prefetch={true}
                           onClick={(e) => {
                             e.preventDefault();
                             onSelectSearchItem(item);
@@ -751,6 +757,7 @@ export default function StudentLayout({
                           <Link
                             key={notif.id}
                             href="/student/notifications"
+                            prefetch={true}
                             onClick={() => handleGoToNotifications(notif.id)}
                             className={styles.notificationItem}
                           >
@@ -764,6 +771,7 @@ export default function StudentLayout({
                     <div className={styles.dropdownFooter}>
                       <Link
                         href="/student/notifications"
+                        prefetch={true}
                         onClick={() => handleGoToNotifications()}
                         className={styles.dropdownFooterBtn}
                         id="view-all-notifications-btn"
@@ -814,6 +822,7 @@ export default function StudentLayout({
                     <div className={styles.profileDropdownLinks}>
                       <Link
                         href="/student/profile"
+                        prefetch={true}
                         onClick={() => setIsProfileOpen(false)}
                         className={styles.profileDropdownLink}
                       >
@@ -826,6 +835,7 @@ export default function StudentLayout({
 
                       <Link
                         href="/student/change-mess"
+                        prefetch={true}
                         onClick={() => setIsProfileOpen(false)}
                         className={styles.profileDropdownLink}
                       >
@@ -840,6 +850,7 @@ export default function StudentLayout({
 
                       <Link
                         href="/student/history"
+                        prefetch={true}
                         onClick={() => setIsProfileOpen(false)}
                         className={styles.profileDropdownLink}
                       >
@@ -877,5 +888,6 @@ export default function StudentLayout({
         {children}
       </main>
     </div>
+    </PerformanceProfiler>
   );
 }

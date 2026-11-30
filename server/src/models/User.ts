@@ -1,0 +1,37 @@
+import mongoose, { Document, Schema } from 'mongoose';
+
+export type UserRole = 'Student' | 'Mess Administrator' | 'Kitchen Staff' | 'Mess Manager' | 'Finance Officer';
+
+export interface IUser extends Document {
+  userId: string;
+  fullName: string;
+  email: string;
+  passwordHash: string;
+  role: UserRole;
+  hostelRoom?: string;
+  diningHallId?: string;
+  status: 'ACTIVE' | 'INACTIVE';
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const UserSchema = new Schema<IUser>(
+  {
+    userId: { type: String, required: true, unique: true, trim: true, index: true },
+    fullName: { type: String, required: true, trim: true },
+    email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    passwordHash: { type: String, required: true },
+    role: {
+      type: String,
+      required: true,
+      enum: ['Student', 'Mess Administrator', 'Kitchen Staff', 'Mess Manager', 'Finance Officer'],
+      default: 'Student',
+    },
+    hostelRoom: { type: String, trim: true },
+    diningHallId: { type: String, trim: true, ref: 'DiningHall' },
+    status: { type: String, enum: ['ACTIVE', 'INACTIVE'], default: 'ACTIVE' },
+  },
+  { timestamps: true }
+);
+
+export const User = mongoose.model<IUser>('User', UserSchema);

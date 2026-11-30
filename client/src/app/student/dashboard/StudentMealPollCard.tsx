@@ -1,0 +1,258 @@
+"use client";
+
+import React, { useState, useEffect, useMemo, useCallback } from "react";
+import styles from "./StudentMealPollCard.module.css";
+import { formatDateKey, getEffectiveMenuForDate } from "../menu/menuData";
+
+const API_BASE = "http://localhost:5000/api";
+const LOCAL_POLL_STORAGE_KEY = "lpu_student_meal_polls_v1";
+
+type MealTypeUpper = "BREAKFAST" | "LUNCH" | "DINNER";
+type VoteChoice = "YES" | "NO";
+
+interface PollSummaryItem {
+  pollYesCount: number;
+  pollNoCount: number;
+  noResponseCount: number;
+  registeredStudents: number;
+}
+
+export default function StudentMealPollCard() {
+  const [studentId, setStudentId] = useState("12204918");
+  const [hallId, setHallId] = useState("BH-01-M-1");
+  const [dayMode, setDayMode] = useState<"today" | "tomorrow">("today");
+  const [targetDate, setTargetDate] = useState<Date | null>(null);
+  const [myVotes, setMyVotes] = useState<Partial<Record<MealTypeUpper, VoteChoice>>>({});
+  const [summaries, setSummaries] = useState<Partial<Record<MealTypeUpper, PollSummaryItem>>>({});
+  const [submittingMeal, setSubmittingMeal] = useState<MealTypeUpper | null>(null);
+  const [syncStatus, setSyncStatus] = useState<string>("");
+
+  const dateKey = useMemo(() => (targetDate ? formatDateKey(targetDate) : ""), [targetDate]);
+
+  useEffect(() => {
+    let resolvedStudent = "12204918";
+    let resolvedHall = "BH-01-M-1";
+    try {
+      const sId = localStorage.getItem("lpu_user_id");
+      const hId = localStorage.getItem("lpu_user_hall_id");
+      if (sId) {
+        setStudentId(sId);
+        resolvedStudent = sId;
+      }
+      if (hId) {
+        setHallId(hId);
+        resolvedHall = hId;
+      }
+    } catch {
+      // ignore
+    }
+
+    const now = new Date();
+    const d = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() + (dayMode === "tomorrow" ? 1 : 0)
+    );
+    setTargetDate(d);
+    const dk = formatDateKey(d);
+
+    // Load local backup immediately
+    try {
+      const cached = JSON.parse(localStorage.getItem(LOCAL_POLL_STORAGE_KEY) || "{}");
+      if (cached[dk]) setMyVotes(cached[dk]);
+      else setMyVotes({});
+    } catch {
+      setMyVotes({});
+    }
+
+    // Fetch live poll summaries for BREAKFAST, LUNCH, DINNER
+    const loadSummaries = async () => {
+      const meals: MealTypeUpper[] = ["BREAKFAST", "LUNCH", "DINNER"];
+      const nextSummaries: Partial<Record<MealTypeUpper, PollSummaryItem>> = {};
+      let mergedVotes: Partial<Record<MealTypeUpper, VoteChoice>> = {};
+
+      await Promise.all(
+        meals.map(async (m) => {
+          try {
+            const res = await fetch(
+              `${API_BASE}/polls/summary?hallId=${encodeURIComponent(
+                resolvedHall
+              )}&targetDate=${encodeURIComponent(dk)}&mealType=${m}&studentId=${encodeURIComponent(
+                resolvedStudent
+              )}`
+            );
+            const json = await res.json();
+            if (json.success && json.data) {
+              nextSummaries[m] = json.data;
+            }
+            if (json.myVotes) {
+              mergedVotes = { ...mergedVotes, ...json.myVotes };
+            }
+          } catch {
+            // Backend offline graceful degrade
+          }
+        })
+      );
+
+      if (Object.keys(nextSummaries).length > 0) setSummaries(nextSummaries);
+      if (Object.keys(mergedVotes).length > 0) {
+        setMyVotes((prev) => ({ ...prev, ...mergedVotes }));
+      }
+    };
+    void loadSummaries();
+  }, [dayMode]);
+
+  const menuInfo = useMemo(() => {
+    if (!targetDate) return null;
+    return getEffectiveMenuForDate(targetDate);
+  }, [targetDate]);
+
+  const handleVote = useCallback(
+    async (mealType: MealTypeUpper, choice: VoteChoice) => {
+      if (!dateKey) return;
+      setSubmittingMeal(mealType);
+      setMyVotes((prev) => ({ ...prev, [mealType]: choice }));
+
+      try {
+        const cached = JSON.parse(localStorage.getItem(LOCAL_POLL_STORAGE_KEY) || "{}");
+        cached[dateKey] = { ...(cached[dateKey] || {}), [mealType]: choice };
+        localStorage.setItem(LOCAL_POLL_STORAGE_KEY, JSON.stringify(cached));
+      } catch {
+        // ignore
+      }
+
+      try {
+        const res = await fetch(`${API_BASE}/polls`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            studentId,
+            hallId,
+            targetDate: dateKey,
+            mealType,
+            choice,
+          }),
+        });
+        const json = await res.json();
+        if (json.success && json.summary) {
+          setSummaries((prev) => ({ ...prev, [mealType]: json.summary }));
+          setSyncStatus("Synced with ML Demand Forecast");
+          setTimeout(() => setSyncStatus(""), 3000);
+        }
+      } catch {
+        setSyncStatus("Saved locally (API offline)");
+      } finally {
+        setSubmittingMeal(null);
+      }
+    },
+    [dateKey, studentId, hallId]
+  );
+
+  const mealCards: { id: MealTypeUpper; key: "breakfast" | "lunch" | "dinner"; label: string }[] = [
+    { id: "BREAKFAST", key: "breakfast", label: "Breakfast" },
+    { id: "LUNCH", key: "lunch", label: "Lunch" },
+    { id: "DINNER", key: "dinner", label: "Dinner" },
+  ];
+
+  return (
+    <section className={styles.pollCard} aria-label="Student Meal Attendance Poll">
+      <div className={styles.pollHeader}>
+        <div className={styles.pollTitleBlock}>
+          <span className={styles.pollSub}>SMART DEMAND FORECASTING POLL</span>
+          <h3 className={styles.pollTitle}>Are You Dining With Us?</h3>
+          <p className={styles.pollSubtitle}>
+            Your response feeds directly into our AI kitchen prep model to eliminate food waste.
+          </p>
+        </div>
+
+        <div className={styles.pollControlsRight}>
+          {syncStatus && (
+            <span style={{ fontSize: "0.74rem", fontWeight: 650, color: "#059669" }}>
+              ✓ {syncStatus}
+            </span>
+          )}
+          <span className={styles.hallPill}>{hallId}</span>
+          <div className={styles.dateToggle}>
+            <button
+              type="button"
+              onClick={() => setDayMode("today")}
+              className={`${styles.dateToggleBtn} ${
+                dayMode === "today" ? styles.dateToggleBtnActive : ""
+              }`}
+            >
+              Today
+            </button>
+            <button
+              type="button"
+              onClick={() => setDayMode("tomorrow")}
+              className={`${styles.dateToggleBtn} ${
+                dayMode === "tomorrow" ? styles.dateToggleBtnActive : ""
+              }`}
+            >
+              Tomorrow
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div className={styles.mealsGrid}>
+        {mealCards.map((mc) => {
+          const mealData = menuInfo?.dayMenu.meals[mc.key];
+          const myChoice = myVotes[mc.id];
+          const sum = summaries[mc.id];
+          const isSaving = submittingMeal === mc.id;
+
+          return (
+            <div key={mc.id} className={styles.mealPollBox}>
+              <div>
+                <div className={styles.mealTop}>
+                  <span className={styles.mealName}>{mc.label}</span>
+                  <span className={styles.mealTiming}>{mealData?.timing || ""}</span>
+                </div>
+                <p className={styles.mealHighlight}>
+                  {mealData?.highlight || "Scheduled Mess Thali"}
+                </p>
+              </div>
+
+              <div className={styles.pollActionsRow}>
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={() => void handleVote(mc.id, "YES")}
+                  className={`${styles.voteBtn} ${
+                    myChoice === "YES" ? styles.voteBtnYesActive : ""
+                  }`}
+                >
+                  ✓ Going
+                </button>
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={() => void handleVote(mc.id, "NO")}
+                  className={`${styles.voteBtn} ${
+                    myChoice === "NO" ? styles.voteBtnNoActive : ""
+                  }`}
+                >
+                  ✕ Skipping
+                </button>
+              </div>
+
+              <div className={styles.pollCountFooter}>
+                <span>
+                  {sum
+                    ? `Hall Going: ${sum.pollYesCount} • Skipping: ${sum.pollNoCount}`
+                    : "Click to confirm attendance"}
+                </span>
+                {myChoice && (
+                  <strong style={{ color: myChoice === "YES" ? "#047857" : "#b91c1c" }}>
+                    {myChoice === "YES" ? "Confirmed" : "Skipped"}
+                  </strong>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}

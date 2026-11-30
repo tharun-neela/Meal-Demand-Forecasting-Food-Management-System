@@ -3,7 +3,10 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import Link from "next/link";
 import styles from "./dashboard.module.css";
-import { getMenuForDate, parseMealTimingRange } from "../menu/menuData";
+import { getEffectiveMenuForDate, parseMealTimingRange } from "../menu/menuData";
+import { fetchAndSyncMenusFromServer } from "../menu/menuSyncHelper";
+import PerformanceProfiler from "@/components/PerformanceProfiler";
+import StudentMealPollCard from "./StudentMealPollCard";
 
 // Helper for calculating exact SVG donut arc paths
 function polarToCartesian(cx: number, cy: number, radius: number, angleInDegrees: number) {
@@ -214,6 +217,7 @@ function getHistoricalMealAttendance(date: Date): { count: number; meals: string
 export default function StudentDashboardPage() {
   const [currentDate, setCurrentDate] = useState<Date | null>(null);
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
+  const [menuVersion, setMenuVersion] = useState<number>(0);
 
   // Year Selection: 2026 (Current Year) and 2025 (Past Year)
   const [selectedYear, setSelectedYear] = useState<number>(2026);
@@ -350,14 +354,23 @@ export default function StudentDashboardPage() {
     }, 60000);
 
     syncAttendanceRecords();
+    void fetchAndSyncMenusFromServer();
+
+    const handleMenuUpdate = () => {
+      setMenuVersion((v) => v + 1);
+    };
 
     window.addEventListener("mealAttendanceUpdated", syncAttendanceRecords);
+    window.addEventListener("messMenuUpdated", handleMenuUpdate);
     window.addEventListener("storage", syncAttendanceRecords);
+    window.addEventListener("storage", handleMenuUpdate);
 
     return () => {
       clearInterval(timer);
       window.removeEventListener("mealAttendanceUpdated", syncAttendanceRecords);
+      window.removeEventListener("messMenuUpdated", handleMenuUpdate);
       window.removeEventListener("storage", syncAttendanceRecords);
+      window.removeEventListener("storage", handleMenuUpdate);
     };
   }, [syncAttendanceRecords]);
 
@@ -432,8 +445,8 @@ export default function StudentDashboardPage() {
     const minutes = currentDate.getMinutes();
     const currentMinutes = hour * 60 + minutes;
 
-    // Get today's menu from the mess schedule
-    const menuInfo = getMenuForDate(currentDate);
+    // Get today's effective menu from the mess schedule (including live updates)
+    const menuInfo = getEffectiveMenuForDate(currentDate);
     const dayMeals = menuInfo.dayMenu.meals;
 
     // Determine current meal type based on hour
@@ -469,7 +482,7 @@ export default function StudentDashboardPage() {
       isMessOpen,
       sections: mealService.sections,
     };
-  }, [currentDate]);
+  }, [currentDate, menuVersion]);
 
   // Check if the current active meal was accessed today by Tharun
   const isCurrentMealAccessed = useMemo(() => {
@@ -663,13 +676,15 @@ export default function StudentDashboardPage() {
   };
 
   return (
-    <div className={styles.dashboardContainer} suppressHydrationWarning>
-      {/* Greeting Card - Dynamic action: Access Meal -> Give Feedback when accessed during meal */}
-      <Link
-        href={showFeedbackBtn ? "/student/feedback" : "/student/access-meal"}
-        className={styles.greetingHeroCard}
-        aria-label={showFeedbackBtn ? "Click to give meal feedback" : "Click to access meal"}
-      >
+    <PerformanceProfiler id="StudentDashboardPage">
+      <div className={styles.dashboardContainer} suppressHydrationWarning>
+        {/* Greeting Card - Dynamic action: Access Meal -> Give Feedback when accessed during meal */}
+        <Link
+          href={showFeedbackBtn ? "/student/feedback" : "/student/access-meal"}
+          prefetch={true}
+          className={styles.greetingHeroCard}
+          aria-label={showFeedbackBtn ? "Click to give meal feedback" : "Click to access meal"}
+        >
         <h1 className={styles.greetingHeadline}>
           <span className={styles.greetingSalutation}>{greetingData.timeSalutation}, </span>
           <span className={styles.greetingStudentName}>{STUDENT_FIRST_NAME}</span>
@@ -873,6 +888,9 @@ export default function StudentDashboardPage() {
         </div>
       </section>
 
+      {/* Meal Attendance Poll Card (Feeds Stage 1 & 2 Demand Model) */}
+      <StudentMealPollCard />
+
       {/* Bottom Section: Left Column (Today's Menu + Recent Meal History) & Right Column (Food Wastage) */}
       <div className={styles.bottomRow}>
         <div className={styles.leftColumn}>
@@ -1054,7 +1072,7 @@ export default function StudentDashboardPage() {
             <section className={styles.recentHistoryCard} aria-label="Recent Meal History">
               <div className={styles.recentHistoryHeader}>
                 <h3 className={styles.recentHistoryTitle}>Recent Meal History</h3>
-                <Link href="/student/history" className={styles.recentHistoryViewAll}>
+                <Link href="/student/history" prefetch={true} className={styles.recentHistoryViewAll}>
                   View All
                 </Link>
               </div>
@@ -1550,6 +1568,7 @@ export default function StudentDashboardPage() {
           </div>
         </div>
       )}
-    </div>
+      </div>
+    </PerformanceProfiler>
   );
 }

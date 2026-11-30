@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useMemo, useCallback, memo } from "react";
 import Link from "next/link";
 import styles from "./dashboard.module.css";
-import { getMenuForDate, parseMealTimingRange } from "../../student/menu/menuData";
+import { getEffectiveMenuForDate, getMenuForDate, parseMealTimingRange } from "../../student/menu/menuData";
 import {
   DiningHall,
   DEFAULT_DINING_HALLS,
@@ -565,6 +565,7 @@ const WastageDonutCard = memo(function WastageDonutCard({
 export default function DashboardPage() {
   const [diningHalls, setDiningHalls] = useState<DiningHall[]>(DEFAULT_DINING_HALLS);
   const [currentDate, setCurrentDate] = useState<Date | null>(null);
+  const [menuVersion, setMenuVersion] = useState<number>(0);
   const [hoveredSlice, setHoveredSlice] = useState<string | null>(null);
   const [wasteCount, setWasteCount] = useState<number>(248);
   const [activeHallId, setActiveHallId] = useState<string>("bh-01");
@@ -577,8 +578,14 @@ export default function DashboardPage() {
       setDiningHalls(loadDiningHalls());
     };
 
+    const handleMenuSync = () => {
+      setMenuVersion((v) => v + 1);
+    };
+
     window.addEventListener("diningHallsUpdated", handleSync);
+    window.addEventListener("messMenuUpdated", handleMenuSync);
     window.addEventListener("storage", handleSync);
+    window.addEventListener("storage", handleMenuSync);
 
     setCurrentDate(new Date());
 
@@ -601,7 +608,9 @@ export default function DashboardPage() {
 
     return () => {
       window.removeEventListener("diningHallsUpdated", handleSync);
+      window.removeEventListener("messMenuUpdated", handleMenuSync);
       window.removeEventListener("storage", handleSync);
+      window.removeEventListener("storage", handleMenuSync);
       clearInterval(timer);
       cancelAnimationFrame(animId);
     };
@@ -615,7 +624,7 @@ export default function DashboardPage() {
     const minutes = currentDate.getMinutes();
     const currentMinutes = hour * 60 + minutes;
 
-    const menuInfo = getMenuForDate(currentDate);
+    const menuInfo = getEffectiveMenuForDate(currentDate);
     const dayMeals = menuInfo.dayMenu.meals;
 
     let mealId: "breakfast" | "lunch" | "snacks" | "dinner" = "dinner";
@@ -643,7 +652,7 @@ export default function DashboardPage() {
       isMessOpen,
       sections: mealService.sections,
     };
-  }, [currentDate]);
+  }, [currentDate, menuVersion]);
 
   // Memoized KPI metrics
   const kpiItems: KpiItem[] = useMemo(() => {

@@ -1,11 +1,13 @@
 "use client";
 
-import { useState, useMemo, useEffect, useRef } from "react";
+import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import styles from "./menu.module.css";
+import PerformanceProfiler from "@/components/PerformanceProfiler";
 import {
   CalculatedDateInfo,
   getMenuForDate,
+  getEffectiveMenuForDate,
   getUpcomingWeekDays,
   formatDateKey,
   getMealLiveStatus,
@@ -29,6 +31,7 @@ export default function StudentMenuPage() {
 
   // Current local time in minutes since midnight (0..1439). Initialized to null to support safe SSR prerendering
   const [currentMinutes, setCurrentMinutes] = useState<number | null>(null);
+  const [menuVersion, setMenuVersion] = useState<number>(0);
 
   // Native date input ref for opening calendar picker
   const dateInputRef = useRef<HTMLInputElement>(null);
@@ -54,6 +57,7 @@ export default function StudentMenuPage() {
       setTodayAnchor(clientToday);
       setSelectedDateKey(key);
       setCurrentMinutes(now.getHours() * 60 + now.getMinutes());
+      setMenuVersion(1);
     }
 
     // Periodic live clock tracker for meal status badges (does NOT overwrite user's selected day)
@@ -75,11 +79,17 @@ export default function StudentMenuPage() {
       });
     };
 
+    const handleMenuSync = () => setMenuVersion((v) => v + 1);
+
     // Check periodically for live status updates or midnight rollover
     window.addEventListener("focus", updateLiveClock);
+    window.addEventListener("messMenuUpdated", handleMenuSync);
+    window.addEventListener("storage", handleMenuSync);
     const timer = setInterval(updateLiveClock, 15000);
     return () => {
       window.removeEventListener("focus", updateLiveClock);
+      window.removeEventListener("messMenuUpdated", handleMenuSync);
+      window.removeEventListener("storage", handleMenuSync);
       clearInterval(timer);
     };
   }, []);
@@ -198,12 +208,12 @@ export default function StudentMenuPage() {
   };
 
   // Slide day-by-day using side arrow buttons (DOES NOT auto-select date)
-  const handleSlideByDays = (days: number) => {
+  const handleSlideByDays = useCallback((days: number) => {
     setDayOffset((prev) => prev + days);
-  };
+  }, []);
 
   // Jump to today
-  const handleJumpToToday = () => {
+  const handleJumpToToday = useCallback(() => {
     setDayOffset(0);
     const now = new Date();
     const clientToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -215,7 +225,7 @@ export default function StudentMenuPage() {
       localStorage.setItem("menu_active_selected_date", key);
     } catch {}
     setCurrentMinutes(now.getHours() * 60 + now.getMinutes());
-  };
+  }, []);
 
   // Scroll wheel on dates: moves dates according to scroll speed
   useEffect(() => {
@@ -261,14 +271,21 @@ export default function StudentMenuPage() {
     };
   }, []);
 
-  // Find currently selected day info
+  // Find currently selected day info (merging live overrides after client mount)
   const selectedDayInfo: CalculatedDateInfo = useMemo(() => {
     const found = current7Days.find((d) => d.dateKey === selectedDateKey);
-    if (found) return found;
-    // Fallback if user selected a date in another offset
-    const [y, m, d] = selectedDateKey.split("-").map(Number);
-    return getMenuForDate(new Date(y, m - 1, d), todayDate);
-  }, [current7Days, selectedDateKey, todayDate]);
+    const targetDate = found
+      ? found.date
+      : (() => {
+          const [y, m, d] = selectedDateKey.split("-").map(Number);
+          return new Date(y, m - 1, d);
+        })();
+
+    if (menuVersion > 0) {
+      return getEffectiveMenuForDate(targetDate, todayDate);
+    }
+    return found || getMenuForDate(targetDate, todayDate);
+  }, [current7Days, selectedDateKey, todayDate, menuVersion]);
 
   const { dayMenu, isToday, dayOfWeek } = selectedDayInfo;
 
@@ -329,7 +346,8 @@ export default function StudentMenuPage() {
   }, [dayMenu, breakfastStatus, lunchStatus, snacksStatus, dinnerStatus, isToday, currentMinutes]);
 
   return (
-    <div className={styles.menuContainer}>
+    <PerformanceProfiler id="StudentMenuPage">
+      <div className={styles.menuContainer}>
       {/* 7-Day Window Selector with Sleek Flanking Side Arrow Buttons (< and >) */}
       <section className={styles.daySelectorSection} aria-label="Select Menu Day">
         <div ref={carouselRef} className={styles.dayCarouselContainer}>
@@ -667,5 +685,6 @@ export default function StudentMenuPage() {
         </div>
       </section>
     </div>
+    </PerformanceProfiler>
   );
 }

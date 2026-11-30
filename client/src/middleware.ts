@@ -4,8 +4,12 @@ import type { NextRequest } from "next/server";
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // Protect student and mess-admin portal routes from unauthorized direct URL access
-  if (pathname.startsWith("/student") || pathname.startsWith("/mess-admin")) {
+  // Protect student, mess-admin, and mess-manager portal routes from unauthorized direct URL access
+  if (
+    pathname.startsWith("/student") ||
+    pathname.startsWith("/mess-admin") ||
+    pathname.startsWith("/mess-manager")
+  ) {
     const token = request.cookies.get("lpu_mess_jwt")?.value;
 
     if (!token || token === "undefined" || token === "null" || token.trim() === "") {
@@ -21,5 +25,5 @@ export function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/student/:path*", "/mess-admin/:path*"],
+  matcher: ["/student/:path*", "/mess-admin/:path*", "/mess-manager/:path*"],
 };
