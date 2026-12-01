@@ -70,10 +70,15 @@ export function persistAdminMenusCache(menus: HostelMenuData[]): void {
   }
 }
 
-export function upsertSingleHostelInCache(updatedHostel: HostelMenuData): HostelMenuData[] {
+export function upsertSingleHostelInCache(
+  updatedHostel: HostelMenuData,
+  previousHostelId: string = updatedHostel.hostelId
+): HostelMenuData[] {
   const existing = readCachedAdminMenus();
   const idx = existing.findIndex(
-    (m) => m.hostelId.toLowerCase() === updatedHostel.hostelId.toLowerCase()
+    (m) =>
+      m.hostelId.toLowerCase() === previousHostelId.toLowerCase() ||
+      m.hostelId.toLowerCase() === updatedHostel.hostelId.toLowerCase()
   );
   const next =
     idx >= 0
@@ -146,54 +151,99 @@ export interface ResolvedAdminMealDishes {
   weekId: string;
   weekLabel: string;
   updatedAt?: string;
+  updatedBy?: string;
+  isAdminCustomized: boolean;
+}
+
+export function findHostelMenuForHint(hallHint?: string): HostelMenuData | null {
+  const menus = readCachedAdminMenus();
+  if (menus.length === 0) return null;
+
+  const targetHint = hallHint || resolveActiveStudentHallHint();
+  if (!targetHint) return menus[0] || null;
+
+  const normalizedTarget = normalizeHallKey(targetHint);
+  const blockMatch = targetHint.toUpperCase().match(/[A-Z]{2,3}[-\s]?\d{1,2}/);
+  const blockPrefix = blockMatch ? normalizeHallKey(blockMatch[0]) : "";
+
+  const matched =
+    menus.find((h) => {
+      if (normalizeHallKey(h.hostelId) === normalizedTarget) return true;
+      if (normalizeHallKey(h.hostelName) === normalizedTarget) return true;
+      return (h.linkedHallIds || []).some((id) => normalizeHallKey(id) === normalizedTarget);
+    }) ||
+    (blockPrefix
+      ? menus.find((h) => {
+          if (normalizeHallKey(h.hostelId).startsWith(blockPrefix)) return true;
+          if (normalizeHallKey(h.hostelName).startsWith(blockPrefix)) return true;
+          return (h.linkedHallIds || []).some((id) =>
+            normalizeHallKey(id).startsWith(blockPrefix)
+          );
+        })
+      : undefined);
+
+  return matched || null;
+}
+
+export function hasConfiguredMenuForHall(hallHint?: string): boolean {
+  const menus = readCachedAdminMenus();
+  if (menus.length === 0) return true; // default until backend cache hydrates
+  const matched = findHostelMenuForHint(hallHint);
+  return Boolean(matched && Array.isArray(matched.weeks) && matched.weeks.length > 0);
 }
 
 export function resolveAdminSyncedDishes(
   dayNameOrShort: string,
   mealId: "breakfast" | "lunch" | "snacks" | "dinner",
-  hallHint?: string
+  targetWeekNumber?: 1 | 2,
+  hallHint?: string,
+  isTodayTarget: boolean = false
 ): ResolvedAdminMealDishes | null {
-  const menus = readCachedAdminMenus();
-  if (menus.length === 0) return null;
-
   const dayKey = SHORT_TO_DAY_OF_WEEK[dayNameOrShort.trim().toUpperCase()];
   const mealType = MEAL_ID_TO_TYPE[mealId];
   if (!dayKey || !mealType) return null;
 
-  const targetHint = hallHint || resolveActiveStudentHallHint();
-  let matchedHostel: HostelMenuData | undefined;
+  const matchedHostel = findHostelMenuForHint(hallHint);
 
-  if (targetHint) {
-    const normalizedTarget = normalizeHallKey(targetHint);
-    matchedHostel = menus.find((h) => {
-      if (normalizeHallKey(h.hostelId) === normalizedTarget) return true;
-      return (h.linkedHallIds || []).some((id) => normalizeHallKey(id) === normalizedTarget);
-    });
-  }
-
-  if (!matchedHostel) {
-    matchedHostel = menus[0];
-  }
   if (!matchedHostel || !Array.isArray(matchedHostel.weeks) || matchedHostel.weeks.length === 0) {
     return null;
   }
 
-  const activeWeek =
-    matchedHostel.weeks.find((w) => w.weekId === matchedHostel!.activeWeekId) ||
-    matchedHostel.weeks[0];
-  if (!activeWeek || !activeWeek.days || !activeWeek.days[dayKey]) {
+  const expectedRotationWeekId = targetWeekNumber === 1 ? "Week-01" : targetWeekNumber === 2 ? "Week-02" : undefined;
+  const activeIsStandardCycle =
+    matchedHostel.activeWeekId === "Week-01" || matchedHostel.activeWeekId === "Week-02";
+
+  // Today honors the Admin's explicit Active Week; other rotation days alternate Week-01 / Week-02
+  let targetWeek =
+    !isTodayTarget && activeIsStandardCycle && expectedRotationWeekId
+      ? matchedHostel.weeks.find((w) => w.weekId === expectedRotationWeekId)
+      : matchedHostel.weeks.find((w) => w.weekId === matchedHostel!.activeWeekId);
+
+  if (!targetWeek) {
+    targetWeek =
+      matchedHostel.weeks.find((w) => w.weekId === matchedHostel!.activeWeekId) ||
+      matchedHostel.weeks[0];
+  }
+  if (!targetWeek || !targetWeek.days || !targetWeek.days[dayKey]) {
     return null;
   }
 
-  const dishes = activeWeek.days[dayKey][mealType];
+  const dishes = targetWeek.days[dayKey][mealType];
   if (!Array.isArray(dishes)) return null;
+
+  const switchedActiveWeek = Boolean(
+    isTodayTarget && expectedRotationWeekId && targetWeek.weekId !== expectedRotationWeekId
+  );
 
   return {
     dishes,
     hostelId: matchedHostel.hostelId,
     hostelName: matchedHostel.hostelName,
-    weekId: activeWeek.weekId,
-    weekLabel: activeWeek.weekLabel,
-    updatedAt: activeWeek.updatedAt,
+    weekId: targetWeek.weekId,
+    weekLabel: targetWeek.weekLabel,
+    updatedAt: targetWeek.updatedAt,
+    updatedBy: targetWeek.updatedBy,
+    isAdminCustomized:
+      switchedActiveWeek || targetWeek.updatedBy !== "Official PDF Seed",
   };
 }

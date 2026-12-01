@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import styles from "./notifications.module.css";
+import MarkdownNotificationBody from "../../../components/MarkdownNotificationBody";
 import {
   type NotificationItem,
   getStoredNotifications,
@@ -225,12 +226,14 @@ export default function NotificationsPage() {
                 </div>
 
                 <div className={styles.messageCol}>
-                  <p className={styles.messageText}>
+                  <div className={styles.messageText}>
                     {item.title ? (
-                      <span className={styles.messageTitle}>{item.title} </span>
+                      <div className={styles.messageTitle} style={{ marginBottom: "2px" }}>
+                        {item.title}
+                      </div>
                     ) : null}
-                    {item.body}
-                  </p>
+                    <MarkdownNotificationBody content={item.body} compact />
+                  </div>
                 </div>
 
                 <div className={styles.timeCol}>

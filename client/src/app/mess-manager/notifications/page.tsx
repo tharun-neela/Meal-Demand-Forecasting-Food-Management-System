@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useMemo, useCallback } from "react";
 import styles from "./managerNotifications.module.css";
+import MarkdownNotificationBody from "../../../components/MarkdownNotificationBody";
+import { stripMarkdownAndTags } from "../../../lib/markdownFormatting";
 
 interface NotificationItem {
   notificationId: string;
@@ -137,7 +139,7 @@ export default function MessManagerNotificationsPage() {
       if (searchQuery.trim()) {
         const query = searchQuery.toLowerCase();
         const matchesTitle = item.title.toLowerCase().includes(query);
-        const matchesBody = item.body.toLowerCase().includes(query);
+        const matchesBody = stripMarkdownAndTags(item.body, true).toLowerCase().includes(query);
         const matchesCat = item.category.toLowerCase().includes(query);
         return matchesTitle || matchesBody || matchesCat;
       }
@@ -402,7 +404,7 @@ export default function MessManagerNotificationsPage() {
                 </div>
 
                 <h3 className={styles.cardTitle}>{item.title}</h3>
-                <p className={styles.cardBody}>{item.body}</p>
+                <MarkdownNotificationBody content={item.body} />
 
                 <div className={styles.cardFooter}>
                   <span className={styles.senderCredit}>

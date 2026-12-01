@@ -169,9 +169,8 @@ export default function MessManagerFoodWastePage() {
       Math.abs(aiBoardSummary.totalWasteKg - totalWastedToday) < 0.05
     ) {
       totalPeopleFedToday = aiBoardSummary.peopleFed;
-      peopleFedSourceLabel = `NVIDIA AI (${
-        aiBoardSummary.avgGramsPerPerson ? `~${aiBoardSummary.avgGramsPerPerson}g/meal` : aiBoardSummary.model
-      })`;
+      peopleFedSourceLabel = `NVIDIA AI (${aiBoardSummary.avgGramsPerPerson ? `~${aiBoardSummary.avgGramsPerPerson}g/meal` : aiBoardSummary.model
+        })`;
     } else if (todayLogs.length > 0 && todayLogs.every((l) => typeof l.peopleFed === "number")) {
       totalPeopleFedToday = todayLogs.reduce((acc, curr) => acc + (curr.peopleFed || 0), 0);
       peopleFedSourceLabel = "Sum of AI Dish Estimates";
@@ -398,8 +397,7 @@ export default function MessManagerFoodWastePage() {
       } catch (err: unknown) {
         // Record can still be saved with null peopleFed and clear message so manager isn't stuck offline
         setModalAiError(
-          `AI calculation failed (${
-            err instanceof Error ? err.message : "network error"
+          `AI calculation failed (${err instanceof Error ? err.message : "network error"
           }). Saved with Pending AI status.`
         );
       }
@@ -495,13 +493,13 @@ export default function MessManagerFoodWastePage() {
       const updated = wasteLogs.map((l) =>
         l.id === log.id
           ? {
-              ...l,
-              peopleFed: result.peopleFed,
-              avgGramsPerPerson: result.avgGramsPerPerson,
-              aiCalculationReason: result.calculationBreakdown,
-              aiBoardNotice: result.boardNotice,
-              aiModel: result.model,
-            }
+            ...l,
+            peopleFed: result.peopleFed,
+            avgGramsPerPerson: result.avgGramsPerPerson,
+            aiCalculationReason: result.calculationBreakdown,
+            aiBoardNotice: result.boardNotice,
+            aiModel: result.model,
+          }
           : l
       );
       setWasteLogs(updated);
@@ -568,7 +566,7 @@ export default function MessManagerFoodWastePage() {
     } catch (err: unknown) {
       setAiChefResponseText(
         "Error requesting NVIDIA AI Chef: " +
-          (err instanceof Error ? err.message : "Network error")
+        (err instanceof Error ? err.message : "Network error")
       );
     } finally {
       setIsAiChefLoading(false);
@@ -583,9 +581,8 @@ export default function MessManagerFoodWastePage() {
       Math.abs(aiBoardSummary.totalWasteKg - stats.totalWastedToday) < 0.05 &&
       aiBoardSummary.boardDisplayText
     ) {
-      return `${aiBoardSummary.boardDisplayText}${
-        aiBoardSummary.dailySlogan ? `\n\n🌟 "${aiBoardSummary.dailySlogan}"` : ""
-      }`;
+      return `${aiBoardSummary.boardDisplayText}${aiBoardSummary.dailySlogan ? `\n\n🌟 "${aiBoardSummary.dailySlogan}"` : ""
+        }`;
     }
 
     const primaryDish =
@@ -1028,15 +1025,14 @@ Date: ${todayDisplayLabel || todayStr}
                     <td>
                       <div style={{ fontWeight: 600 }}>{log.date}</div>
                       <span
-                        className={`${styles.sessionBadge} ${
-                          log.mealSession === "Breakfast"
-                            ? styles.sessionBreakfast
-                            : log.mealSession === "Lunch"
+                        className={`${styles.sessionBadge} ${log.mealSession === "Breakfast"
+                          ? styles.sessionBreakfast
+                          : log.mealSession === "Lunch"
                             ? styles.sessionLunch
                             : log.mealSession === "Snacks"
-                            ? styles.sessionSnacks
-                            : styles.sessionDinner
-                        }`}
+                              ? styles.sessionSnacks
+                              : styles.sessionDinner
+                          }`}
                       >
                         {log.mealSession}
                       </span>
@@ -1096,11 +1092,10 @@ Date: ${todayDisplayLabel || todayStr}
 
                     <td>
                       <span
-                        className={`${styles.repurposeStatusBadge} ${
-                          log.repurposeStatus === "Repurposed"
-                            ? styles.statusRepurposed
-                            : styles.statusPending
-                        }`}
+                        className={`${styles.repurposeStatusBadge} ${log.repurposeStatus === "Repurposed"
+                          ? styles.statusRepurposed
+                          : styles.statusPending
+                          }`}
                       >
                         {log.repurposeStatus}
                         {log.repurposedDish ? ` (${log.repurposedDish})` : ""}
@@ -1376,8 +1371,8 @@ Date: ${todayDisplayLabel || todayStr}
                   {isSavingRecord
                     ? "Calculating with AI & Saving..."
                     : editingId
-                    ? "Update Record with AI"
-                    : "Save & Calculate with AI"}
+                      ? "Update Record with AI"
+                      : "Save & Calculate with AI"}
                 </button>
               </div>
             </form>

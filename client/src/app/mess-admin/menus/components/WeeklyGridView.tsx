@@ -21,7 +21,7 @@ const MEAL_META: Record<MealType, { timing: string; badgeBg: string; badgeText: 
 interface WeeklyGridViewProps {
   week: MenuWeekItem;
   todayDayKey: DayOfWeek | null;
-  searchQuery: string;
+  searchQuery?: string;
   onAddDishes: (day: DayOfWeek, mealType: MealType, dishes: string[]) => Promise<void>;
   onEditDish: (
     day: DayOfWeek,
@@ -45,7 +45,7 @@ interface WeeklyGridViewProps {
 export default function WeeklyGridView({
   week,
   todayDayKey,
-  searchQuery,
+  searchQuery = "",
   onAddDishes,
   onEditDish,
   onDeleteDish,
@@ -211,6 +211,7 @@ export default function WeeklyGridView({
                                     autoFocus
                                     className={styles.inlineEditInput}
                                     value={editingTag.value}
+                                    onFocus={(e) => e.currentTarget.select()}
                                     onChange={(e) =>
                                       setEditingTag({ key: tagKey, value: e.target.value })
                                     }

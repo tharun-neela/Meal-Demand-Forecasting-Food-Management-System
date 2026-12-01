@@ -32,7 +32,7 @@ interface DayTabViewProps {
   week: MenuWeekItem;
   selectedDay: DayOfWeek;
   todayDayKey: DayOfWeek | null;
-  searchQuery: string;
+  searchQuery?: string;
   onSelectDay: (day: DayOfWeek) => void;
   onAddDishes: (day: DayOfWeek, mealType: MealType, dishes: string[]) => Promise<void>;
   onEditDish: (
@@ -57,7 +57,7 @@ export default function DayTabView({
   week,
   selectedDay,
   todayDayKey,
-  searchQuery,
+  searchQuery = "",
   onSelectDay,
   onAddDishes,
   onEditDish,
@@ -216,6 +216,7 @@ export default function DayTabView({
                             autoFocus
                             className={styles.inlineEditInput}
                             value={editingTag.value}
+                            onFocus={(e) => e.currentTarget.select()}
                             onChange={(e) =>
                               setEditingTag({ key: tagKey, value: e.target.value })
                             }

@@ -10,6 +10,7 @@ export interface IUser extends Document {
   role: UserRole;
   hostelRoom?: string;
   diningHallId?: string;
+  mealType?: '2 Meal' | '3 Meal' | '4 Meal';
   status: 'ACTIVE' | 'INACTIVE';
   createdAt: Date;
   updatedAt: Date;
@@ -29,6 +30,7 @@ const UserSchema = new Schema<IUser>(
     },
     hostelRoom: { type: String, trim: true },
     diningHallId: { type: String, trim: true, ref: 'DiningHall' },
+    mealType: { type: String, enum: ['2 Meal', '3 Meal', '4 Meal'], default: '4 Meal' },
     status: { type: String, enum: ['ACTIVE', 'INACTIVE'], default: 'ACTIVE' },
   },
   { timestamps: true }

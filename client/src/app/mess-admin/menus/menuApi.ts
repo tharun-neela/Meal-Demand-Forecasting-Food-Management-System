@@ -48,7 +48,7 @@ export async function createHostelApi(payload: {
 
 export async function updateHostelMetaApi(
   hostelId: string,
-  payload: { hostelName?: string; activeWeekId?: string; linkedHallIds?: string[] }
+  payload: { newHostelId?: string; hostelName?: string; activeWeekId?: string; linkedHallIds?: string[] }
 ): Promise<{ menu: HostelMenuData; source: MenuSyncSource }> {
   const res = await fetch(
     `${getApiBaseUrl()}/menus/hostel/${encodeURIComponent(hostelId)}`,
@@ -59,7 +59,7 @@ export async function updateHostelMetaApi(
     }
   );
   const data = await parseJsonOrThrow<{ menu: HostelMenuData; source: MenuSyncSource }>(res);
-  upsertSingleHostelInCache(data.menu);
+  upsertSingleHostelInCache(data.menu, hostelId);
   return data;
 }
 
@@ -228,6 +228,17 @@ export async function clearDayOrMealApi(payload: {
   });
   const data = await parseJsonOrThrow<{ menu: HostelMenuData; source: MenuSyncSource }>(res);
   upsertSingleHostelInCache(data.menu);
+  return data;
+}
+
+export async function syncAllMenusApi(menus: HostelMenuData[]): Promise<MenusApiResponse> {
+  const res = await fetch(`${getApiBaseUrl()}/menus/sync`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ menus }),
+  });
+  const data = await parseJsonOrThrow<MenusApiResponse>(res);
+  persistAdminMenusCache(data.menus);
   return data;
 }
 

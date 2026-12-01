@@ -48,6 +48,7 @@ ml-service/artifacts/*.joblib
 server/data/mongodb/
 server/data/ml_history_fallback.json
 server/data/menus_fallback.json
+server/data/meal_schedules_fallback.json
 
 # Operating System files
 .DS_Store

@@ -5,6 +5,11 @@ import Link from "next/link";
 import styles from "./dashboard.module.css";
 import { getEffectiveMenuForDate, getMenuForDate, parseMealTimingRange } from "../../student/menu/menuData";
 import {
+  fetchAndSyncMenusFromServer,
+  hasConfiguredMenuForHall,
+} from "../../student/menu/menuSyncHelper";
+import { fetchAndSyncSchedulesFromServer } from "../meal-schedules/scheduleHelper";
+import {
   DiningHall,
   DEFAULT_DINING_HALLS,
   loadDiningHalls,
@@ -166,8 +171,16 @@ const KpiGridSection = memo(function KpiGridSection({ kpiItems }: { kpiItems: Kp
 // 2. Today's Menu Section
 const TodayMenuSection = memo(function TodayMenuSection({
   currentMealInfo,
+  diningHalls,
+  selectedHallId,
+  selectedHallName,
+  onSelectHall,
 }: {
   currentMealInfo: ReturnType<typeof getMenuForDate> extends infer T ? any : any;
+  diningHalls: DiningHall[];
+  selectedHallId: string;
+  selectedHallName: string;
+  onSelectHall: (hallId: string) => void;
 }) {
   if (!currentMealInfo) {
     return (
@@ -191,46 +204,83 @@ const TodayMenuSection = memo(function TodayMenuSection({
   }
 
   return (
-    <section className={styles.todayMenuCard} aria-label="Today's Meal Menu">
+    <section className={styles.todayMenuCard} aria-label={`Today's Meal Menu for ${selectedHallName}`}>
       <div className={styles.todayMenuHeader}>
         <div className={styles.todayMenuMeta}>
-          <span className={styles.todayMenuSub}>TODAY&apos;S MENU</span>
+          <div className={styles.todayMenuHallRow}>
+            <span className={styles.todayMenuSub}>TODAY&apos;S MENU</span>
+            <span className={styles.menuHallNameBadge}>{selectedHallName}</span>
+          </div>
           <h2 className={styles.todayMenuHeading}>{currentMealInfo.mealName}</h2>
-          <span className={styles.todayMenuTiming}>{currentMealInfo.timing}</span>
-        </div>
-        {currentMealInfo.isMessOpen ? (
-          <span className={styles.messOpenBadge}>
-            <span className={styles.pulseDot} />
-            Mess is open
+          <span className={styles.todayMenuTiming}>
+            {selectedHallName} · {currentMealInfo.timing}
+            {currentMealInfo.dayTitle ? ` · ${currentMealInfo.dayTitle}` : ""}
           </span>
-        ) : (
-          <span className={styles.messClosedBadge}>Mess is closed</span>
-        )}
+        </div>
+
+        <div className={styles.hallMenuHeaderRight}>
+          <select
+            aria-label="Select dining hall menu"
+            className={styles.hallSelectControl}
+            value={selectedHallId}
+            onChange={(e) => onSelectHall(e.target.value)}
+          >
+            {diningHalls.map((hall) => (
+              <option key={hall.id} value={hall.id}>
+                {hall.name}
+                {hasConfiguredMenuForHall(hall.name) ? "" : " (No Menu)"}
+              </option>
+            ))}
+          </select>
+
+          {currentMealInfo.isMessOpen ? (
+            <span className={styles.messOpenBadge}>
+              <span className={styles.pulseDot} />
+              Mess is open
+            </span>
+          ) : (
+            <span className={styles.messClosedBadge}>Mess is closed</span>
+          )}
+        </div>
       </div>
 
       <div className={styles.menuDivider} />
 
-      <div className={styles.menuSectionsContainer}>
-        {currentMealInfo.sections.map((sec: any) => (
-          <div key={sec.category} className={styles.sectionBlock}>
-            <h4 className={styles.sectionTitle}>{sec.category.toUpperCase()}</h4>
-            <div className={styles.dishCardsGrid}>
-              {sec.items.map((dish: string) => (
-                <div key={dish} className={styles.dishCard}>
-                  <div className={styles.dishCardTop}>
-                    <span className={styles.dishCategoryPill}>
-                      {getShortCategoryLabel(sec.category)}
-                    </span>
+      {!currentMealInfo.hasConfiguredMenu ? (
+        <div className={styles.noHallMenuBox}>
+          <h3 className={styles.noHallMenuTitle}>
+            No menu created yet for {selectedHallName}
+          </h3>
+          <p className={styles.noHallMenuSub}>
+            You have not created a rotating menu schedule for {selectedHallName} in Menu Management yet. Create a menu for this dining hall to preview it here.
+          </p>
+          <Link href="/mess-admin/menus" className={styles.createMenuCtaBtn}>
+            + Create Menu in Menu Management
+          </Link>
+        </div>
+      ) : (
+        <div className={styles.menuSectionsContainer}>
+          {currentMealInfo.sections.map((sec: any) => (
+            <div key={sec.category} className={styles.sectionBlock}>
+              <h4 className={styles.sectionTitle}>{sec.category.toUpperCase()}</h4>
+              <div className={styles.dishCardsGrid}>
+                {sec.items.map((dish: string) => (
+                  <div key={dish} className={styles.dishCard}>
+                    <div className={styles.dishCardTop}>
+                      <span className={styles.dishCategoryPill}>
+                        {getShortCategoryLabel(sec.category)}
+                      </span>
+                    </div>
+                    <div className={styles.dishCardBottom}>
+                      <span className={styles.dishCardTitle}>{dish}</span>
+                    </div>
                   </div>
-                  <div className={styles.dishCardBottom}>
-                    <span className={styles.dishCardTitle}>{dish}</span>
-                  </div>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
     </section>
   );
 });
@@ -584,8 +634,12 @@ export default function DashboardPage() {
 
     window.addEventListener("diningHallsUpdated", handleSync);
     window.addEventListener("messMenuUpdated", handleMenuSync);
+    window.addEventListener("mealSchedulesUpdated", handleMenuSync);
     window.addEventListener("storage", handleSync);
     window.addEventListener("storage", handleMenuSync);
+
+    void fetchAndSyncMenusFromServer();
+    void fetchAndSyncSchedulesFromServer();
 
     setCurrentDate(new Date());
 
@@ -609,6 +663,7 @@ export default function DashboardPage() {
     return () => {
       window.removeEventListener("diningHallsUpdated", handleSync);
       window.removeEventListener("messMenuUpdated", handleMenuSync);
+      window.removeEventListener("mealSchedulesUpdated", handleMenuSync);
       window.removeEventListener("storage", handleSync);
       window.removeEventListener("storage", handleMenuSync);
       clearInterval(timer);
@@ -616,7 +671,12 @@ export default function DashboardPage() {
     };
   }, []);
 
-  // Real-time calculation of today's current meal type, open status, and dishes
+  const selectedHall = useMemo(
+    () => diningHalls.find((h) => h.id === activeHallId) || diningHalls[0] || null,
+    [diningHalls, activeHallId]
+  );
+
+  // Real-time calculation of today's current meal type, open status, and dishes for selected dining hall
   const currentMealInfo = useMemo(() => {
     if (!currentDate) return null;
 
@@ -624,11 +684,27 @@ export default function DashboardPage() {
     const minutes = currentDate.getMinutes();
     const currentMinutes = hour * 60 + minutes;
 
-    const menuInfo = getEffectiveMenuForDate(currentDate);
+    const hallHint = selectedHall ? `${selectedHall.name}` : undefined;
+    const menuInfo = getEffectiveMenuForDate(currentDate, currentDate, hallHint);
     const dayMeals = menuInfo.dayMenu.meals;
 
+    const orderedIds: Array<"breakfast" | "lunch" | "snacks" | "dinner"> = [
+      "breakfast",
+      "lunch",
+      "snacks",
+      "dinner",
+    ];
     let mealId: "breakfast" | "lunch" | "snacks" | "dinner" = "dinner";
-    if (currentMinutes < 630) {
+
+    // Prefer an active open meal based on the selected hall's schedule
+    const activeOpenId = orderedIds.find((id) => {
+      const r = parseMealTimingRange(dayMeals[id].timing);
+      return Boolean(r && currentMinutes >= r.startMinutes && currentMinutes <= r.endMinutes);
+    });
+
+    if (activeOpenId) {
+      mealId = activeOpenId;
+    } else if (currentMinutes < 630) {
       mealId = "breakfast";
     } else if (currentMinutes < 990) {
       mealId = "lunch";
@@ -649,10 +725,12 @@ export default function DashboardPage() {
       mealId,
       mealName: mealService.name,
       timing: mealService.timing,
+      dayTitle: menuInfo.dayMenu.title,
+      hasConfiguredMenu: menuInfo.hasConfiguredMenu,
       isMessOpen,
       sections: mealService.sections,
     };
-  }, [currentDate, menuVersion]);
+  }, [currentDate, menuVersion, selectedHall]);
 
   // Memoized KPI metrics
   const kpiItems: KpiItem[] = useMemo(() => {
@@ -728,7 +806,13 @@ export default function DashboardPage() {
         <div className={styles.mainContentRow}>
           {/* Left Column: Today's Current Menu + Capacity Chart */}
           <div className={styles.leftColumn}>
-            <TodayMenuSection currentMealInfo={currentMealInfo} />
+            <TodayMenuSection
+              currentMealInfo={currentMealInfo}
+              diningHalls={diningHalls}
+              selectedHallId={selectedHall?.id || activeHallId}
+              selectedHallName={selectedHall?.name || "BH-01 Mess"}
+              onSelectHall={handleSelectHall}
+            />
             <CapacityBarChart
               diningHalls={diningHalls}
               activeHallId={activeHallId}

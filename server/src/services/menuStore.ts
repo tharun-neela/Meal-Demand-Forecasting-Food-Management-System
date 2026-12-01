@@ -12,7 +12,7 @@ import {
 } from '../models/MessMenu';
 import { cloneWeekDays, createEmptyWeekDays, INITIAL_MESS_MENUS } from '../data/menuSeedData';
 
-const FALLBACK_DIR = path.resolve(process.cwd(), 'data');
+const FALLBACK_DIR = path.resolve(__dirname, '../../data');
 const FALLBACK_FILE = path.join(FALLBACK_DIR, 'menus_fallback.json');
 
 export class MenuServiceError extends Error {
@@ -77,6 +77,18 @@ function sanitizeHostelRecord(record: IMessMenuData): IMessMenuData {
   };
 }
 
+function isLegacyGenericSeed(parsed: unknown[]): boolean {
+  const first = parsed[0] as { hostelName?: string; weeks?: Array<{ weekLabel?: string }> } | undefined;
+  return Boolean(
+    first?.hostelName?.includes('Central Boys Hostel') ||
+      first?.weeks?.some(
+        (w) =>
+          w.weekLabel?.includes('Classic North & South Cycle') ||
+          w.weekLabel?.includes('Boys Hostel Mess Menu (Sunday 1')
+      )
+  );
+}
+
 function readFallbackStore(): IMessMenuData[] {
   try {
     if (!fs.existsSync(FALLBACK_FILE)) {
@@ -86,7 +98,7 @@ function readFallbackStore(): IMessMenuData[] {
     }
     const raw = fs.readFileSync(FALLBACK_FILE, 'utf-8');
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) {
+    if (!Array.isArray(parsed) || isLegacyGenericSeed(parsed)) {
       const seeded = INITIAL_MESS_MENUS.map((m) => sanitizeHostelRecord(m));
       writeFallbackStore(seeded);
       return seeded;
@@ -112,6 +124,12 @@ async function ensureMongoSeeded(): Promise<void> {
   const count = await MessMenu.countDocuments();
   if (count === 0) {
     await MessMenu.insertMany(INITIAL_MESS_MENUS);
+    return;
+  }
+  const existingDocs = await MessMenu.find({}).lean();
+  if (isLegacyGenericSeed(existingDocs as unknown[])) {
+    await MessMenu.deleteMany({});
+    await MessMenu.insertMany(INITIAL_MESS_MENUS);
   }
 }
 
@@ -136,13 +154,17 @@ export async function getHostelMenuById(hostelId: string): Promise<{ menu: IMess
   return { menu: found, source };
 }
 
-async function saveUpdatedHostelRecord(updated: IMessMenuData): Promise<{ menu: IMessMenuData; source: 'mongodb' | 'fallback' }> {
+async function saveUpdatedHostelRecord(
+  updated: IMessMenuData,
+  lookupHostelId: string = updated.hostelId
+): Promise<{ menu: IMessMenuData; source: 'mongodb' | 'fallback' }> {
   const cleanRecord = sanitizeHostelRecord(updated);
   if (isMongoConnected()) {
     const saved = await MessMenu.findOneAndUpdate(
-      { hostelId: cleanRecord.hostelId },
+      { hostelId: lookupHostelId },
       {
         $set: {
+          hostelId: cleanRecord.hostelId,
           hostelName: cleanRecord.hostelName,
           linkedHallIds: cleanRecord.linkedHallIds,
           activeWeekId: cleanRecord.activeWeekId,
@@ -152,15 +174,15 @@ async function saveUpdatedHostelRecord(updated: IMessMenuData): Promise<{ menu: 
       { new: true, runValidators: true }
     ).lean();
     if (!saved) {
-      throw new MenuServiceError(404, `Hostel / Mess "${cleanRecord.hostelId}" not found`);
+      throw new MenuServiceError(404, `Hostel / Mess "${lookupHostelId}" not found`);
     }
     return { menu: sanitizeHostelRecord(saved as unknown as IMessMenuData), source: 'mongodb' };
   }
 
   const all = readFallbackStore();
-  const idx = all.findIndex((m) => m.hostelId === cleanRecord.hostelId);
+  const idx = all.findIndex((m) => m.hostelId.toLowerCase() === lookupHostelId.toLowerCase());
   if (idx === -1) {
-    throw new MenuServiceError(404, `Hostel / Mess "${cleanRecord.hostelId}" not found`);
+    throw new MenuServiceError(404, `Hostel / Mess "${lookupHostelId}" not found`);
   }
   cleanRecord.updatedAt = new Date().toISOString();
   all[idx] = cleanRecord;
@@ -247,9 +269,29 @@ export async function createHostelMenu(input: {
 
 export async function updateHostelMenuMeta(
   hostelId: string,
-  updates: { hostelName?: string; activeWeekId?: string; linkedHallIds?: string[] }
+  updates: { newHostelId?: string; hostelName?: string; activeWeekId?: string; linkedHallIds?: string[] }
 ): Promise<{ menu: IMessMenuData; source: 'mongodb' | 'fallback' }> {
-  const { menu } = await getHostelMenuById(hostelId);
+  const { menus } = await listAllHostelMenus();
+  const menu = menus.find((m) => m.hostelId.toLowerCase() === hostelId.trim().toLowerCase());
+  if (!menu) {
+    throw new MenuServiceError(404, `Hostel / Mess "${hostelId.trim()}" not found`);
+  }
+  const originalHostelId = menu.hostelId;
+
+  if (updates.newHostelId !== undefined) {
+    const cleanNewId = String(updates.newHostelId).trim();
+    if (!cleanNewId) throw new MenuServiceError(400, 'hostelId cannot be empty');
+    if (
+      cleanNewId.toLowerCase() !== originalHostelId.toLowerCase() &&
+      menus.some((m) => m.hostelId.toLowerCase() === cleanNewId.toLowerCase())
+    ) {
+      throw new MenuServiceError(409, `Hostel / Mess "${cleanNewId}" already exists`);
+    }
+    menu.hostelId = cleanNewId;
+    if (!menu.linkedHallIds.some((id) => id.toLowerCase() === cleanNewId.toLowerCase())) {
+      menu.linkedHallIds = [...menu.linkedHallIds, cleanNewId];
+    }
+  }
   if (updates.hostelName !== undefined) {
     const cleanName = String(updates.hostelName).trim();
     if (!cleanName) throw new MenuServiceError(400, 'hostelName cannot be empty');
@@ -267,7 +309,7 @@ export async function updateHostelMenuMeta(
     }
     menu.activeWeekId = targetWeek.weekId;
   }
-  return saveUpdatedHostelRecord(menu);
+  return saveUpdatedHostelRecord(menu, originalHostelId);
 }
 
 export async function deleteHostelMenu(hostelId: string): Promise<{ deletedHostelId: string; source: 'mongodb' | 'fallback' }> {
@@ -560,6 +602,62 @@ export async function clearDayOrMealSlot(
   week.updatedAt = new Date().toISOString();
 
   return saveUpdatedHostelRecord(menu);
+}
+
+export async function syncAllMenus(
+  rawMenus: unknown
+): Promise<{ menus: IMessMenuData[]; source: 'mongodb' | 'fallback' }> {
+  if (!Array.isArray(rawMenus)) {
+    throw new MenuServiceError(400, 'menus must be an array');
+  }
+
+  const seenHostels = new Set<string>();
+  const cleanMenus: IMessMenuData[] = [];
+
+  for (const item of rawMenus) {
+    if (!item || typeof item !== 'object') {
+      throw new MenuServiceError(400, 'Invalid hostel menu payload');
+    }
+    const sanitized = sanitizeHostelRecord(item as IMessMenuData);
+    if (!sanitized.hostelId || !sanitized.hostelName) {
+      throw new MenuServiceError(400, 'Each hostel requires hostelId and hostelName');
+    }
+    const hKey = sanitized.hostelId.toLowerCase();
+    if (seenHostels.has(hKey)) {
+      throw new MenuServiceError(409, `Duplicate hostelId "${sanitized.hostelId}" in payload`);
+    }
+    seenHostels.add(hKey);
+
+    const seenWeeks = new Set<string>();
+    for (const wk of sanitized.weeks) {
+      if (!wk.weekId) {
+        throw new MenuServiceError(400, `Week under ${sanitized.hostelId} is missing weekId`);
+      }
+      const wKey = wk.weekId.toLowerCase();
+      if (seenWeeks.has(wKey)) {
+        throw new MenuServiceError(409, `Duplicate weekId "${wk.weekId}" under ${sanitized.hostelId}`);
+      }
+      seenWeeks.add(wKey);
+    }
+
+    sanitized.updatedAt = new Date().toISOString();
+    cleanMenus.push(sanitized);
+  }
+
+  if (isMongoConnected()) {
+    await MessMenu.deleteMany({});
+    if (cleanMenus.length > 0) {
+      await MessMenu.insertMany(cleanMenus);
+    }
+    const saved = await MessMenu.find({}).sort({ hostelId: 1 }).lean();
+    return {
+      menus: saved.map((d) => sanitizeHostelRecord(d as unknown as IMessMenuData)),
+      source: 'mongodb',
+    };
+  }
+
+  writeFallbackStore(cleanMenus);
+  return { menus: cleanMenus, source: 'fallback' };
 }
 
 export async function resetAllMenusToSeed(): Promise<{ menus: IMessMenuData[]; source: 'mongodb' | 'fallback' }> {

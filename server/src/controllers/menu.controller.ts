@@ -12,6 +12,7 @@ import {
   MenuServiceError,
   resetAllMenusToSeed,
   setSlotDishes,
+  syncAllMenus,
   updateDishInSlot,
   updateHostelMenuMeta,
   updateWeekSchedule,
@@ -184,6 +185,16 @@ export async function clearDayOrMeal(req: Request, res: Response): Promise<void>
     res.json(result);
   } catch (error) {
     handleControllerError(res, error, 'Failed to clear day or meal slot');
+  }
+}
+
+export async function syncMenus(req: Request, res: Response): Promise<void> {
+  try {
+    const menusPayload = req.body?.menus ?? req.body;
+    const result = await syncAllMenus(menusPayload);
+    res.json(result);
+  } catch (error) {
+    handleControllerError(res, error, 'Failed to synchronize menus to database');
   }
 }
 

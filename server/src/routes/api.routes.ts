@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import mongoose from 'mongoose';
 import { getHealthStatus, getProjectInfo } from '../controllers/status.controller';
 import { login, getMe } from '../controllers/auth.controller';
 import {
@@ -21,8 +22,15 @@ import {
   editSlotDish,
   deleteSlotDish,
   clearDayOrMeal,
+  syncMenus,
   resetMenus,
 } from '../controllers/menu.controller';
+import {
+  getSchedules,
+  saveHallSchedule,
+  syncSchedules,
+  resetSchedules,
+} from '../controllers/schedule.controller';
 import {
   getEvaluationAnalytics,
   getMlHealth,
@@ -34,6 +42,7 @@ import {
   postStudentPoll,
 } from '../controllers/forecast.controller';
 import { DiningHall } from '../models/DiningHall';
+import { User } from '../models/User';
 import { authenticateJWT, requireRole } from '../middleware/auth.middleware';
 
 const router = Router();
@@ -52,6 +61,28 @@ router.get('/dining-halls', async (_req, res) => {
     res.status(500).json({
       success: false,
       message: 'Failed to fetch dining halls',
+      error: error.message,
+    });
+  }
+});
+
+// Student directory route for Mess Admin student management
+router.get('/students', async (_req, res) => {
+  try {
+    if (mongoose.connection.readyState !== 1) {
+      res.json({ success: true, count: 0, data: [] });
+      return;
+    }
+
+    const students = await User.find({ role: 'Student' })
+      .select('userId fullName hostelRoom diningHallId mealType status -_id')
+      .sort({ userId: 1 });
+
+    res.json({ success: true, count: students.length, data: students });
+  } catch (error: any) {
+    res.status(500).json({
+      success: false,
+      message: 'Failed to fetch students',
       error: error.message,
     });
   }
@@ -77,7 +108,14 @@ router.post('/menus/dishes', addSlotDishes);
 router.patch('/menus/dishes', editSlotDish);
 router.delete('/menus/dishes', deleteSlotDish);
 router.post('/menus/day-clear', clearDayOrMeal);
+router.put('/menus/sync', syncMenus);
 router.post('/menus/reset', resetMenus);
+
+// Dining Hall Meal Schedules Routes
+router.get('/schedules', getSchedules);
+router.put('/schedules/sync', syncSchedules);
+router.put('/schedules/:hallId', saveHallSchedule);
+router.post('/schedules/reset', resetSchedules);
 
 // 6-Stage ML Demand Forecasting & Food-Waste Orchestration Routes
 router.get('/ml/health', getMlHealth);

@@ -77,29 +77,6 @@ const NAV_GROUPS: NavGroup[] = [
           </svg>
         ),
       },
-      {
-        label: "Inventory & Stock",
-        href: "/mess-admin/inventory",
-        icon: (
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-            <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
-            <line x1="12" y1="22.08" x2="12" y2="12" />
-          </svg>
-        ),
-      },
-      {
-        label: "Procurement & Suppliers",
-        href: "/mess-admin/procurement",
-        icon: (
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <rect x="1" y="3" width="15" height="13" rx="1" />
-            <polygon points="16 8 20 8 23 11 23 16 16 16 8" />
-            <circle cx="5.5" cy="18.5" r="2.5" />
-            <circle cx="18.5" cy="18.5" r="2.5" />
-          </svg>
-        ),
-      },
     ],
   },
   {
@@ -158,31 +135,11 @@ const NAV_GROUPS: NavGroup[] = [
           </svg>
         ),
       },
-      {
-        label: "Budget & Expenses",
-        href: "/mess-admin/budget",
-        icon: (
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1-2-1Z" />
-            <path d="M8 7h8M8 11h8M8 15h5" />
-          </svg>
-        ),
-      },
-      {
-        label: "Food Safety",
-        href: "/mess-admin/food-safety",
-        icon: (
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-            <polyline points="9 12 11 14 15 10" />
-          </svg>
-        ),
-      },
     ],
   },
   {
     id: "communication-reports",
-    title: "COMMUNICATION & REPORTS",
+    title: "COMMUNICATION",
     items: [
       {
         label: "Notifications",
@@ -201,18 +158,6 @@ const NAV_GROUPS: NavGroup[] = [
         icon: (
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-          </svg>
-        ),
-      },
-      {
-        label: "Reports & Audit Logs",
-        href: "/mess-admin/reports",
-        icon: (
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <line x1="18" y1="20" x2="18" y2="10" />
-            <line x1="12" y1="20" x2="12" y2="4" />
-            <line x1="6" y1="20" x2="6" y2="14" />
-            <rect x="2" y="2" width="20" height="20" rx="2" fill="none" />
           </svg>
         ),
       },
@@ -260,17 +205,12 @@ const SEARCH_OPTIONS: SearchItem[] = [
   { title: "Dining Halls", category: "MAIN MENU", href: "/mess-admin/dining-halls" },
   { title: "Meal Schedules", category: "MAIN MENU", href: "/mess-admin/meal-schedules" },
   { title: "Recipe Management", category: "MAIN MENU", href: "/mess-admin/recipes" },
-  { title: "Inventory & Stock", category: "MAIN MENU", href: "/mess-admin/inventory" },
-  { title: "Procurement & Suppliers", category: "MAIN MENU", href: "/mess-admin/procurement" },
   { title: "Student Management", category: "USER MANAGEMENT", href: "/mess-admin/students" },
   { title: "Staff & Roles", category: "USER MANAGEMENT", href: "/mess-admin/staff" },
   { title: "Calendar & Events", category: "OPERATIONS", href: "/mess-admin/calendar" },
   { title: "Waste Management", category: "OPERATIONS", href: "/mess-admin/waste-management" },
-  { title: "Budget & Expenses", category: "OPERATIONS", href: "/mess-admin/budget" },
-  { title: "Food Safety", category: "OPERATIONS", href: "/mess-admin/food-safety" },
-  { title: "Notifications", category: "COMMUNICATION & REPORTS", href: "/mess-admin/notifications" },
-  { title: "Feedback & Complaints", category: "COMMUNICATION & REPORTS", href: "/mess-admin/feedback" },
-  { title: "Reports & Audit Logs", category: "COMMUNICATION & REPORTS", href: "/mess-admin/reports" },
+  { title: "Notifications", category: "COMMUNICATION", href: "/mess-admin/notifications" },
+  { title: "Feedback & Complaints", category: "COMMUNICATION", href: "/mess-admin/feedback" },
   { title: "Settings", category: "PREFERENCES", href: "/mess-admin/settings" },
 ];
 
@@ -303,18 +243,13 @@ const PAGE_TITLES: Record<string, string> = {
   "/mess-admin/units": "Dining Halls",
   "/mess-admin/meal-schedules": "Meal Schedules",
   "/mess-admin/recipes": "Recipe Management",
-  "/mess-admin/inventory": "Inventory & Stock",
-  "/mess-admin/procurement": "Procurement & Suppliers",
   "/mess-admin/students": "Student Management",
   "/mess-admin/staff": "Staff & Roles",
   "/mess-admin/calendar": "Calendar & Events",
   "/mess-admin/waste-management": "Waste Management",
   "/mess-admin/analytics": "Waste Management",
-  "/mess-admin/budget": "Budget & Expenses",
-  "/mess-admin/food-safety": "Food Safety",
   "/mess-admin/notifications": "Notifications",
   "/mess-admin/feedback": "Feedback & Complaints",
-  "/mess-admin/reports": "Reports & Audit Logs",
   "/mess-admin/settings": "Settings",
 };
 

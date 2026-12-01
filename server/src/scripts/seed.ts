@@ -14,7 +14,9 @@ import { Notification } from '../models/Notification';
 import { StudentPoll } from '../models/StudentPoll';
 import { KitchenPrepLog } from '../models/KitchenPrepLog';
 import { MessMenu } from '../models/MessMenu';
+import { MealSchedule } from '../models/MealSchedule';
 import { INITIAL_MESS_MENUS } from '../data/menuSeedData';
+import { INITIAL_MEAL_SCHEDULES } from '../services/scheduleStore';
 import { generateMlDataset } from '../data/mlDatasetGenerator';
 
 const seedDatabase = async () => {
@@ -33,9 +35,11 @@ const seedDatabase = async () => {
     StudentPoll.deleteMany({}),
     KitchenPrepLog.deleteMany({}),
     MessMenu.deleteMany({}),
+    MealSchedule.deleteMany({}),
   ]);
   await MessMenu.insertMany(INITIAL_MESS_MENUS);
-  console.log(`Seeded ${INITIAL_MESS_MENUS.length} 5-level MessMenu schedules`);
+  await MealSchedule.insertMany(INITIAL_MEAL_SCHEDULES);
+  console.log(`Seeded ${INITIAL_MESS_MENUS.length} MessMenu & ${INITIAL_MEAL_SCHEDULES.length} MealSchedule docs`);
 
   console.log('[Seed] Inserting 10 Dining Halls for Boys Hostels (BH-01 to BH-10)...');
   const diningHallsData = [

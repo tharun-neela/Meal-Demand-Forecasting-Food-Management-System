@@ -139,7 +139,7 @@ export function CreateHostelModal({
               <option value="">Start with empty starter week</option>
               {hostels.map((h) => (
                 <option key={h.hostelId} value={h.hostelId}>
-                  Clone all weeks from {h.hostelId} ({h.hostelName})
+                  Clone all weeks from {h.hostelId === h.hostelName ? h.hostelName : `${h.hostelId} (${h.hostelName})`}
                 </option>
               ))}
             </select>

@@ -1,4 +1,12 @@
-import { fetchAndSyncMenusFromServer, resolveAdminSyncedDishes } from "./menuSyncHelper";
+import {
+  fetchAndSyncMenusFromServer,
+  hasConfiguredMenuForHall,
+  resolveAdminSyncedDishes,
+} from "./menuSyncHelper";
+import {
+  fetchAndSyncSchedulesFromServer,
+  resolveHallTimingForDate,
+} from "../../mess-admin/meal-schedules/scheduleHelper";
 
 export interface MealCategory {
   category: string;
@@ -64,7 +72,7 @@ export const MESS_TIMINGS_INFO: MessTimingsInfo = {
 };
 
 // ==========================================
-// WEEK 1 MENU DATA (with Oct Seasonal Veg)
+// WEEK 1 MENU DATA (Nov–Feb Seasonal Veg & Winter Coffee)
 // ==========================================
 export const WEEK_1_MENU: Record<string, DayMenu> = {
   Sunday: {
@@ -114,7 +122,7 @@ export const WEEK_1_MENU: Record<string, DayMenu> = {
         highlight: "Mysore Sambhar, Matar Nutri, Moong Chilka Dal, Gulab Jamun",
         sections: [
           { category: "North Indian", items: ["Moong Chilka Dal", "Matar Nutri", "Bhuna Onion Pulao"] },
-          { category: "South Indian", items: ["Mysore Sambhar", "Zimikand Pulusu (Seasonal)", "Plain Rice"] },
+          { category: "South Indian", items: ["Mysore Sambhar", "Cauliflower Poriyal (Seasonal)", "Plain Rice"] },
           { category: "Breads & Accompaniments", items: ["Roti", "Fryums"] },
           { category: "Dessert", items: ["Gulab Jamun"] },
         ],
@@ -156,10 +164,10 @@ export const WEEK_1_MENU: Record<string, DayMenu> = {
         id: "snacks",
         name: "Evening Snacks",
         timing: "05:00 PM – 06:30 PM",
-        highlight: "Crispy Bread Roll with Ketchup, Tea & Lemon Water",
+        highlight: "Crispy Bread Roll with Ketchup, Tea & Coffee",
         sections: [
           { category: "Snacks", items: ["Bread Roll with Tomato Ketchup"] },
-          { category: "Beverages", items: ["Tea", "Lemon Water"] },
+          { category: "Beverages", items: ["Tea", "Coffee"] },
         ],
       },
       dinner: {
@@ -266,10 +274,10 @@ export const WEEK_1_MENU: Record<string, DayMenu> = {
         id: "snacks",
         name: "Evening Snacks",
         timing: "05:00 PM – 06:30 PM",
-        highlight: "Bombay Grilled Sandwich with Ketchup, Tea & Rooh Afza",
+        highlight: "Bombay Grilled Sandwich with Ketchup, Tea & Coffee",
         sections: [
           { category: "Snacks", items: ["Bombay Sandwich with Tomato Ketchup"] },
-          { category: "Beverages", items: ["Tea", "Rooh Afza"] },
+          { category: "Beverages", items: ["Tea", "Coffee"] },
         ],
       },
       dinner: {
@@ -309,10 +317,10 @@ export const WEEK_1_MENU: Record<string, DayMenu> = {
         id: "lunch",
         name: "Lunch",
         timing: "11:30 AM – 03:00 PM",
-        highlight: "Punjabi Kadhi Pakoda, Aloo Matar Gravy, Mix Veg Poriyal, Jeera Onion Pulao",
+        highlight: "Punjabi Kadhi Pakoda, Aloo Matar Gravy, Beans Poriyal, Jeera Onion Pulao",
         sections: [
           { category: "North Indian", items: ["Punjabi Kadhi Pakoda", "Aloo Matar Gravy", "Jeera Onion Pulao"] },
-          { category: "South Indian", items: ["Pachi Pulusu", "Mix Veg Poriyal (Seasonal)", "Curd Rice"] },
+          { category: "South Indian", items: ["Pachi Pulusu", "Beans Poriyal (Seasonal)", "Curd Rice"] },
           { category: "Curd & Raita", items: ["Majjiga Pulusu"] },
           { category: "Breads & Accompaniments", items: ["Roti", "Green Salad"] },
         ],
@@ -376,20 +384,20 @@ export const WEEK_1_MENU: Record<string, DayMenu> = {
         id: "snacks",
         name: "Evening Snacks",
         timing: "05:00 PM – 06:30 PM",
-        highlight: "Crispy Bread Pakoda with Ketchup, Tea & Aam Panna",
+        highlight: "Crispy Bread Pakoda with Ketchup, Tea & Coffee",
         sections: [
           { category: "Snacks", items: ["Bread Pakoda with Tomato Ketchup"] },
-          { category: "Beverages", items: ["Tea", "Aam Panna"] },
+          { category: "Beverages", items: ["Tea", "Coffee"] },
         ],
       },
       dinner: {
         id: "dinner",
         name: "Dinner",
         timing: "07:30 PM – 09:30 PM",
-        highlight: "Arhar Dal, Bhindi Pulusu, Mix Veg, Tomato Rice, Balushahi",
+        highlight: "Arhar Dal, Chikkudukaya Curry, Mix Veg, Tomato Rice, Balushahi",
         sections: [
           { category: "North Indian", items: ["Arhar Dal", "Mix Veg", "Plain Rice"] },
-          { category: "South Indian", items: ["Tomato Rasam", "Bhindi Pulusu (Seasonal)", "Tomato Rice"] },
+          { category: "South Indian", items: ["Tomato Rasam", "Chikkudukaya Curry (Seasonal)", "Tomato Rice"] },
           { category: "Breads & Accompaniments", items: ["Roti and Ajwain Roti", "Fryums"] },
           { category: "Dessert", items: ["Balushahi"] },
         ],
@@ -421,7 +429,7 @@ export const WEEK_1_MENU: Record<string, DayMenu> = {
         timing: "11:30 AM – 03:00 PM",
         highlight: "Paruppu Urundai Kulambu, Matar Paneer, Khuska, Dahi Bhalla",
         sections: [
-          { category: "North Indian", items: ["Matar Paneer / Mixed Mushroom", "Arbi Ajwaini Masala (Seasonal)", "Plain Rice"] },
+          { category: "North Indian", items: ["Matar Paneer / Mixed Mushroom", "Beingan Bhartha / Gobi Gajar Matar (Seasonal)", "Plain Rice"] },
           { category: "South Indian", items: ["Senaga Pappu", "Paruppu Urundai Kulambu", "Khuska"] },
           { category: "Curd & Raita", items: ["Dahi Bhalla"] },
           { category: "Breads & Accompaniments", items: ["Roti", "Green Salad and Imly Chutney"] },
@@ -454,7 +462,7 @@ export const WEEK_1_MENU: Record<string, DayMenu> = {
 };
 
 // ==========================================
-// WEEK 2 MENU DATA (with Oct Seasonal Veg)
+// WEEK 2 MENU DATA (Nov–Feb Seasonal Veg & Winter Coffee)
 // ==========================================
 export const WEEK_2_MENU: Record<string, DayMenu> = {
   Sunday: {
@@ -491,20 +499,20 @@ export const WEEK_2_MENU: Record<string, DayMenu> = {
         id: "snacks",
         name: "Evening Snacks",
         timing: "05:00 PM – 06:30 PM",
-        highlight: "Veg Coleslaw Sandwich with Green Chutney, Tea & Tang",
+        highlight: "Veg Coleslaw Sandwich with Green Chutney, Tea & Coffee",
         sections: [
           { category: "Snacks", items: ["Veg Coleslaw Sandwich with Green Chutney"] },
-          { category: "Beverages", items: ["Tea", "Tang"] },
+          { category: "Beverages", items: ["Tea", "Coffee"] },
         ],
       },
       dinner: {
         id: "dinner",
         name: "Dinner",
         timing: "07:30 PM – 09:30 PM",
-        highlight: "Hari Moong Dal, Nutri Chilly, Beans Poriyal, Sooji Halwa",
+        highlight: "Hari Moong Dal, Nutri Chilly, Cabbage Dum Fry with Chana Dal, Sooji Halwa",
         sections: [
           { category: "North Indian", items: ["Hari Moong Dal", "Nutri Chilly", "Veg Pulao"] },
-          { category: "South Indian", items: ["Thakkali Sambhar", "Beans Poriyal (Seasonal)", "Plain Rice"] },
+          { category: "South Indian", items: ["Thakkali Sambhar", "Cabbage Dum Fry with Chana Dal (Seasonal)", "Plain Rice"] },
           { category: "Breads & Accompaniments", items: ["Roti", "Fryums"] },
           { category: "Dessert", items: ["Sooji Halwa (Saji Halwa)"] },
         ],
@@ -534,9 +542,9 @@ export const WEEK_2_MENU: Record<string, DayMenu> = {
         id: "lunch",
         name: "Lunch",
         timing: "11:30 AM – 03:00 PM",
-        highlight: "Dal Makhni, Bhindi Do Pyaza, Vegetable Sagu, Curd Rice",
+        highlight: "Dal Makhni, Aloo Gobi Matar, Vegetable Sagu, Curd Rice",
         sections: [
-          { category: "North Indian", items: ["Dal Makhni", "Bhindi Do Pyaza (Seasonal)", "Plain Rice"] },
+          { category: "North Indian", items: ["Dal Makhni", "Aloo Gobi Matar (Seasonal)", "Plain Rice"] },
           { category: "South Indian", items: ["Chamagadda Pulusu", "Vegetable Sagu", "Curd Rice"] },
           { category: "Curd & Raita", items: ["Cucumber/Ghiya Raita"] },
           { category: "Breads & Accompaniments", items: ["Roti", "Green Salad"] },
@@ -556,9 +564,9 @@ export const WEEK_2_MENU: Record<string, DayMenu> = {
         id: "dinner",
         name: "Dinner",
         timing: "07:30 PM – 09:30 PM",
-        highlight: "Tomato Pappu, Aloo Parwal / Shimla Mirch, Chitranna Rice, Coconut Laddu",
+        highlight: "Tomato Pappu, Sarson Saag + Makki Roti / Poori, Chitranna Rice, Coconut Laddu",
         sections: [
-          { category: "North Indian", items: ["Yellow Moong Dal", "Aloo Parwal / Shimla Mirch (Seasonal)", "Plain Rice"] },
+          { category: "North Indian", items: ["Yellow Moong Dal", "Sarson Saag + Makki Roti / Poori (Seasonal)", "Plain Rice"] },
           { category: "South Indian", items: ["Tomato Pappu", "Aloo Gadda Vepudu", "Chitranna Rice"] },
           { category: "Breads & Accompaniments", items: ["Roti", "Green Salad"] },
           { category: "Dessert", items: ["Coconut Laddu"] },
@@ -601,10 +609,10 @@ export const WEEK_2_MENU: Record<string, DayMenu> = {
         id: "snacks",
         name: "Evening Snacks",
         timing: "05:00 PM – 06:30 PM",
-        highlight: "Crispy Bhel Poori with Imly Chutney, Tea & Lemon Water",
+        highlight: "Crispy Bhel Poori with Imly Chutney, Tea & Coffee",
         sections: [
           { category: "Snacks", items: ["Bhel Poori with Imly Chutney"] },
-          { category: "Beverages", items: ["Tea", "Lemon Water"] },
+          { category: "Beverages", items: ["Tea", "Coffee"] },
         ],
       },
       dinner: {
@@ -644,9 +652,9 @@ export const WEEK_2_MENU: Record<string, DayMenu> = {
         id: "lunch",
         name: "Lunch",
         timing: "11:30 AM – 03:00 PM",
-        highlight: "Mushroom Chettinad Curry, Nutri Keema Matar, Pudina Rice, Boondi Raita",
+        highlight: "Mushroom Chettinad Curry, Aloo Methi, Pudina Rice, Boondi Raita",
         sections: [
-          { category: "North Indian", items: ["Sabut Masoor Dal", "Nutri Keema Matar (Seasonal)", "Plain Rice"] },
+          { category: "North Indian", items: ["Sabut Masoor Dal", "Aloo Methi (Seasonal)", "Plain Rice"] },
           { category: "South Indian", items: ["Tamarind Rasam", "Mushroom Chettinad Curry", "Pudina Rice"] },
           { category: "Curd & Raita", items: ["Boondi Raita"] },
           { category: "Breads & Accompaniments", items: ["Roti", "Fryums"] },
@@ -699,10 +707,10 @@ export const WEEK_2_MENU: Record<string, DayMenu> = {
         id: "lunch",
         name: "Lunch",
         timing: "11:30 AM – 03:00 PM",
-        highlight: "Punjabi Kadhi Pakoda, Dum Aloo, Beans Tomato Aloo Curry, Soya Biryani",
+        highlight: "Punjabi Kadhi Pakoda, Dum Aloo, Palak Corn + Makki Roti / Poori, Soya Biryani",
         sections: [
           { category: "North Indian", items: ["Punjabi Kadhi Pakoda", "Dum Aloo", "Plain Rice"] },
-          { category: "South Indian", items: ["Pappu Charu", "Beans Tomato Aloo Curry (Seasonal)", "Soya Biryani"] },
+          { category: "South Indian", items: ["Pappu Charu", "Palak Corn + Makki Roti / Poori (Seasonal)", "Soya Biryani"] },
           { category: "Curd & Raita", items: ["Majjiga Pulusu"] },
           { category: "Breads & Accompaniments", items: ["Roti", "Green Salad"] },
         ],
@@ -711,10 +719,10 @@ export const WEEK_2_MENU: Record<string, DayMenu> = {
         id: "snacks",
         name: "Evening Snacks",
         timing: "05:00 PM – 06:30 PM",
-        highlight: "Crispy Kachauri with Aloo Sabji, Tea & Rooh Afza",
+        highlight: "Crispy Kachauri with Aloo Sabji, Tea & Coffee",
         sections: [
           { category: "Snacks", items: ["Kachauri with Aloo Sabji"] },
-          { category: "Beverages", items: ["Tea", "Rooh Afza"] },
+          { category: "Beverages", items: ["Tea", "Coffee"] },
         ],
       },
       dinner: {
@@ -776,9 +784,9 @@ export const WEEK_2_MENU: Record<string, DayMenu> = {
         id: "dinner",
         name: "Dinner",
         timing: "07:30 PM – 09:30 PM",
-        highlight: "Dal Makhni, Bhindi Masala, Kerala Urulai Roast, Gajar Ka Halwa",
+        highlight: "Dal Makhni, Palak Corn / Chana, Kerala Urulai Roast, Gajar Ka Halwa",
         sections: [
-          { category: "North Indian", items: ["Dal Makhni", "Bhindi Masala (Seasonal)", "Jeera Rice"] },
+          { category: "North Indian", items: ["Dal Makhni", "Palak Corn / Chana (Seasonal)", "Jeera Rice"] },
           { category: "South Indian", items: ["Meal Maker Curry", "Kerala Urulai Roast", "Plain Rice"] },
           { category: "Breads & Accompaniments", items: ["Roti and Ajwain Roti", "Green Salad"] },
           { category: "Dessert", items: ["Gajar Ka Halwa / Ice Cream"] },
@@ -821,20 +829,20 @@ export const WEEK_2_MENU: Record<string, DayMenu> = {
         id: "snacks",
         name: "Evening Snacks",
         timing: "05:00 PM – 06:30 PM",
-        highlight: "Vegetable Hakka Noodles, Hot Tea & Refreshing Tang",
+        highlight: "Vegetable Hakka Noodles, Hot Tea & Coffee",
         sections: [
           { category: "Snacks", items: ["Hakka Noodles"] },
-          { category: "Beverages", items: ["Tea", "Tang"] },
+          { category: "Beverages", items: ["Tea", "Coffee"] },
         ],
       },
       dinner: {
         id: "dinner",
         name: "Dinner",
         timing: "07:30 PM – 09:30 PM",
-        highlight: "Panchratani Dal, Mix Veg, Arbi Pulusu, Bisi Bele Bath, Fruit Custard",
+        highlight: "Panchratani Dal, Mix Veg, Turnip Peas Curry, Bisi Bele Bath, Fruit Custard",
         sections: [
           { category: "North Indian", items: ["Panchratani Dal", "Mix Veg", "Plain Rice"] },
-          { category: "South Indian", items: ["Pepper Rasam", "Arbi Pulusu (Seasonal)", "Bisi Bele Bath"] },
+          { category: "South Indian", items: ["Pepper Rasam", "Turnip Peas Curry (Seasonal)", "Bisi Bele Bath"] },
           { category: "Breads & Accompaniments", items: ["Roti", "Fryums"] },
           { category: "Dessert", items: ["Fruit Custard"] },
         ],
@@ -1127,6 +1135,7 @@ export function removeMenuOverride(dateKey: string, mealId: MealService["id"]): 
 export interface EffectiveDateMenuInfo extends CalculatedDateInfo {
   overrides: Partial<Record<MealService["id"], MenuOverrideEntry>>;
   syncedSource?: { hostelId: string; weekId: string; weekLabel: string };
+  hasConfiguredMenu: boolean;
 }
 
 let lastMenuFetchTimestamp = 0;
@@ -1138,12 +1147,14 @@ function triggerBackgroundMenuSyncIfNeeded(): void {
   lastMenuFetchTimestamp = now;
   setTimeout(() => {
     void fetchAndSyncMenusFromServer();
+    void fetchAndSyncSchedulesFromServer();
   }, 0);
 }
 
 export function getEffectiveMenuForDate(
   targetDate: Date,
-  todayDate?: Date
+  todayDate?: Date,
+  hallHint?: string
 ): EffectiveDateMenuInfo {
   triggerBackgroundMenuSyncIfNeeded();
 
@@ -1155,9 +1166,35 @@ export function getEffectiveMenuForDate(
   const clonedMeals = { ...baseInfo.dayMenu.meals };
   let syncedSource: { hostelId: string; weekId: string; weekLabel: string } | undefined;
 
+  const isTodayTarget =
+    typeof window !== "undefined" &&
+    (baseInfo.isToday || baseInfo.dateKey === formatDateKey(new Date()));
+
+  const hallSchedule =
+    typeof window !== "undefined"
+      ? resolveHallTimingForDate(baseInfo.dayMenu.dayShort === "SUN", hallHint)
+      : null;
+
+  const mealTimingKeyMap: Record<
+    MealService["id"],
+    "Breakfast" | "Lunch" | "Snacks" | "Dinner"
+  > = {
+    breakfast: "Breakfast",
+    lunch: "Lunch",
+    snacks: "Snacks",
+    dinner: "Dinner",
+  };
+
   for (const mealId of mealIds) {
     const baseMeal = clonedMeals[mealId];
-    const synced = resolveAdminSyncedDishes(baseInfo.dayMenu.dayShort, mealId);
+    const scheduledTiming = hallSchedule?.[mealTimingKeyMap[mealId]] || baseMeal.timing;
+    const synced = resolveAdminSyncedDishes(
+      baseInfo.dayMenu.dayShort,
+      mealId,
+      baseInfo.weekNumber,
+      hallHint,
+      isTodayTarget
+    );
     const override = allOverrides[`${baseInfo.dateKey}_${mealId}`];
 
     if (synced && !syncedSource) {
@@ -1170,19 +1207,20 @@ export function getEffectiveMenuForDate(
 
     const overrideTs = override?.updatedAt ? new Date(override.updatedAt).getTime() : 0;
     const syncedTs = synced?.updatedAt ? new Date(synced.updatedAt).getTime() : 0;
-    const useOverride = Boolean(override && (!synced || overrideTs >= syncedTs));
+    const useOverride = Boolean(override && (!synced || !synced.isAdminCustomized || overrideTs >= syncedTs));
 
     if (useOverride && override) {
       dayOverrides[mealId] = override;
       clonedMeals[mealId] = {
         ...baseMeal,
-        timing: override.timing || baseMeal.timing,
+        timing: override.timing || scheduledTiming,
         highlight: override.highlight || baseMeal.highlight,
         sections: override.sections || baseMeal.sections,
       };
-    } else if (synced) {
+    } else if (synced && synced.isAdminCustomized) {
       clonedMeals[mealId] = {
         ...baseMeal,
+        timing: scheduledTiming,
         highlight:
           synced.dishes.length > 0
             ? synced.dishes.join(", ")
@@ -1191,7 +1229,7 @@ export function getEffectiveMenuForDate(
           synced.dishes.length > 0
             ? [
                 {
-                  category: `${synced.hostelId} · ${synced.weekId} (Admin Synced)`,
+                  category: `${synced.hostelId} · ${synced.weekId} (Admin Updated)`,
                   items: synced.dishes,
                 },
               ]
@@ -1202,8 +1240,16 @@ export function getEffectiveMenuForDate(
                 },
               ],
       };
+    } else if (hallSchedule) {
+      clonedMeals[mealId] = {
+        ...baseMeal,
+        timing: scheduledTiming,
+      };
     }
   }
+
+  const hasMenuForHall =
+    typeof window === "undefined" || !hallHint ? true : hasConfiguredMenuForHall(hallHint);
 
   return {
     ...baseInfo,
@@ -1213,6 +1259,7 @@ export function getEffectiveMenuForDate(
     },
     overrides: dayOverrides,
     syncedSource,
+    hasConfiguredMenu: hasMenuForHall,
   };
 }
 

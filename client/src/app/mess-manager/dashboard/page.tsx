@@ -205,7 +205,7 @@ export default function MessManagerDashboardPage() {
         {
           notificationId: "ntf-menu-1",
           title: "Seasonal Vegetable Menu Rotation Active",
-          body: "Week 1 / Week 2 cyclic menu with October seasonal vegetables is active across all counters.",
+          body: "Week 2 (Monday-2) with Nov–Feb seasonal vegetables & winter coffee service is active across all counters.",
           category: "menu",
           senderName: "Dr. Rajesh Banerjee (Mess Admin)",
           time: "Today, 09:00 AM",
@@ -273,8 +273,8 @@ export default function MessManagerDashboardPage() {
         targetDate = new Date(y, m - 1, d);
       }
     }
-    return getEffectiveMenuForDate(targetDate, todayNormalized);
-  }, [currentDate, selectedDateKey, menuVersion]);
+    return getEffectiveMenuForDate(targetDate, todayNormalized, hallId);
+  }, [currentDate, selectedDateKey, menuVersion, hallId]);
 
   const currentMinutes = currentDate
     ? currentDate.getHours() * 60 + currentDate.getMinutes()
