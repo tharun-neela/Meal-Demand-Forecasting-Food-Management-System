@@ -671,9 +671,11 @@ export default function MealHistoryPage() {
                     </td>
 
                     {/* Column 3: Date & time (Two lines) */}
-                    <td className={styles.dateTimeCell}>
-                      <span className={styles.dateLine}>{item.dateFormatted}</span>
-                      <span className={styles.timeLine}>{item.timeFormatted}</span>
+                    <td>
+                      <div className={styles.dateTimeCell}>
+                        <span className={styles.dateLine}>{item.dateFormatted}</span>
+                        <span className={styles.timeLine}>{item.timeFormatted}</span>
+                      </div>
                     </td>
 
                     {/* Column 4: Mess Hall */}

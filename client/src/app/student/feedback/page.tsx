@@ -549,46 +549,48 @@ export default function FeedbackPage() {
           </div>
         </div>
 
-        {/* Step 4: Quick Highlights & Written Comments (MANDATORY) */}
-        <div className={styles.textFeedbackBlock}>
-          <div className={styles.sectionLabel}>
-            <span>3. Quick Highlights &amp; Comments</span>
-            <span className={styles.dishAsterisk} title="Mandatory">*</span>
+        {/* Step 4 & 5: Quick Highlights/Comments + Upload Pictures side-by-side */}
+        <div className={styles.bottomGrid}>
+          {/* Step 4: Quick Highlights & Written Comments (MANDATORY) */}
+          <div className={styles.textFeedbackBlock}>
+            <div className={styles.sectionLabel}>
+              <span>3. Quick Highlights &amp; Comments</span>
+              <span className={styles.dishAsterisk} title="Mandatory">*</span>
+            </div>
+
+            <div className={styles.tagsRow}>
+              {QUICK_TAGS.map((tag) => {
+                const active = selectedTags.includes(tag);
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    className={`${styles.tagPill} ${active ? styles.tagPillActive : ""}`}
+                    onClick={() => toggleTag(tag)}
+                  >
+                    {active && <span>✓ </span>}
+                    {tag}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className={styles.textareaWrap}>
+              <textarea
+                className={styles.feedbackTextarea}
+                placeholder="Write your comments for the mess supervisor..."
+                value={comments}
+                onChange={(e) => {
+                  setComments(e.target.value);
+                  setValidationError(null);
+                }}
+                rows={4}
+              />
+            </div>
           </div>
 
-          <div className={styles.tagsRow}>
-            {QUICK_TAGS.map((tag) => {
-              const active = selectedTags.includes(tag);
-              return (
-                <button
-                  key={tag}
-                  type="button"
-                  className={`${styles.tagPill} ${active ? styles.tagPillActive : ""}`}
-                  onClick={() => toggleTag(tag)}
-                >
-                  {active && <span>✓ </span>}
-                  {tag}
-                </button>
-              );
-            })}
-          </div>
-
-          <div style={{ marginTop: "1rem" }}>
-            <textarea
-              className={styles.feedbackTextarea}
-              placeholder="Write your comments for the mess supervisor..."
-              value={comments}
-              onChange={(e) => {
-                setComments(e.target.value);
-                setValidationError(null);
-              }}
-              rows={3}
-            />
-          </div>
-        </div>
-
-        {/* Step 5: Upload Pictures of Food (OPTIONAL) */}
-        <div className={styles.photoUploadBlock}>
+          {/* Step 5: Upload Pictures of Food (OPTIONAL) */}
+          <div className={styles.photoUploadBlock}>
           <div className={styles.sectionLabel}>
             <span>4. Upload Pictures of Food</span>
             <span className={styles.optionalBadge}>Optional</span>
@@ -722,6 +724,7 @@ export default function FeedbackPage() {
               </div>
             </div>
           )}
+        </div>
         </div>
 
         {/* Submit Button */}

@@ -8,10 +8,15 @@ import styles from "./student.module.css";
 import PerformanceProfiler from "@/components/PerformanceProfiler";
 import {
   getStoredNotifications,
-  getUnreadCount,
   saveStoredNotifications,
   type NotificationItem,
 } from "./notifications/notificationData";
+import { stripMarkdownAndTags } from "@/lib/markdownFormatting";
+import {
+  fetchNotificationsForRole,
+  markCampusNotificationRead,
+  mergeStudentFeedWithLocal,
+} from "@/lib/notificationApi";
 
 interface NavItem {
   label: string;
@@ -190,6 +195,7 @@ export default function StudentLayout({
   const [highlightedIndex, setHighlightedIndex] = useState<number>(-1);
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState<number>(0);
   const [dropdownNotifications, setDropdownNotifications] = useState<NotificationItem[]>([]);
+  const [allSyncedNotifications, setAllSyncedNotifications] = useState<NotificationItem[]>([]);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const pathname = usePathname();
@@ -197,22 +203,50 @@ export default function StudentLayout({
 
   const pageHeading = PAGE_TITLES[pathname] || "Dashboard";
 
-  // Dynamically sync notifications and unread count with shared storage
+  // Dynamically sync notifications and unread count with shared storage & live backend API
   useEffect(() => {
-    const syncNotifs = () => {
-      const stored = getStoredNotifications();
-      const count = stored.filter((n) => !n.isRead).length;
+    let active = true;
+
+    const syncNotifs = async () => {
+      await Promise.resolve();
+      if (!active) return;
+
+      let hallId = "BH-01-M-1";
+      let userId = "";
+      try {
+        hallId = localStorage.getItem("lpu_user_hall_id") || "BH-01-M-1";
+        userId = localStorage.getItem("lpu_user_id") || "";
+      } catch {
+        // ignore storage errors
+      }
+
+      const local = getStoredNotifications();
+      const apiItems = await fetchNotificationsForRole({
+        role: "Student",
+        hallId,
+        userId: userId || undefined,
+      });
+      if (!active) return;
+
+      const merged = mergeStudentFeedWithLocal(apiItems, local);
+      const count = merged.filter((n) => !n.isRead).length;
+      setAllSyncedNotifications(merged);
       setUnreadNotificationsCount(count);
-      setDropdownNotifications(stored.slice(0, 5));
+      setDropdownNotifications(merged.slice(0, 5));
     };
 
-    syncNotifs();
+    void syncNotifs();
 
-    window.addEventListener("notificationsUpdated", syncNotifs);
-    window.addEventListener("storage", syncNotifs);
+    const handleUpdate = () => {
+      void syncNotifs();
+    };
+
+    window.addEventListener("notificationsUpdated", handleUpdate);
+    window.addEventListener("storage", handleUpdate);
     return () => {
-      window.removeEventListener("notificationsUpdated", syncNotifs);
-      window.removeEventListener("storage", syncNotifs);
+      active = false;
+      window.removeEventListener("notificationsUpdated", handleUpdate);
+      window.removeEventListener("storage", handleUpdate);
     };
   }, [pathname]);
 
@@ -233,8 +267,7 @@ export default function StudentLayout({
       type: "page",
     }));
 
-    const storedNotifs = getStoredNotifications();
-    const matchedNotifs: SearchItemResult[] = storedNotifs
+    const matchedNotifs: SearchItemResult[] = allSyncedNotifications
       .filter(
         (notif) =>
           notif.title.toLowerCase().includes(q) ||
@@ -245,22 +278,42 @@ export default function StudentLayout({
         id: notif.id,
         title: notif.title,
         category: `Notification • ${notif.category.toUpperCase()}`,
-        subtitle: notif.body,
+        subtitle: stripMarkdownAndTags(notif.body),
         href: "/student/notifications",
         type: "notification",
       }));
 
     return [...matchedPages.slice(0, 4), ...matchedNotifs.slice(0, 4)].slice(0, 7);
-  }, [searchQuery]);
+  }, [searchQuery, allSyncedNotifications]);
+
+  const markNotificationReadInLayout = (notificationId: string) => {
+    setAllSyncedNotifications((prev) => {
+      const next = prev.map((n) =>
+        n.id === notificationId ? { ...n, isRead: true } : n
+      );
+      setUnreadNotificationsCount(next.filter((n) => !n.isRead).length);
+      setDropdownNotifications(next.slice(0, 5));
+      return next;
+    });
+
+    void markCampusNotificationRead(notificationId);
+
+    const localStored = getStoredNotifications();
+    if (localStored.some((n) => n.id === notificationId)) {
+      saveStoredNotifications(
+        localStored.map((n) =>
+          n.id === notificationId ? { ...n, isRead: true } : n
+        )
+      );
+    }
+  };
 
   const onSelectSearchItem = (targetItem: SearchItemResult) => {
     setSearchQuery("");
     setIsSearchOpen(false);
     setHighlightedIndex(-1);
     if (targetItem.type === "notification" && targetItem.id) {
-      const stored = getStoredNotifications();
-      const updated = stored.map((n) => (n.id === targetItem.id ? { ...n, isRead: true } : n));
-      saveStoredNotifications(updated);
+      markNotificationReadInLayout(targetItem.id);
     }
     if (targetItem.href === "/student/notifications" && typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("resetNotificationsCategory"));
@@ -318,9 +371,18 @@ export default function StudentLayout({
 
   // Close dropdowns on route changes
   useEffect(() => {
-    setIsNotificationOpen(false);
-    setIsProfileOpen(false);
-    setIsSearchOpen(false);
+    let active = true;
+    const resetDropdowns = async () => {
+      await Promise.resolve();
+      if (!active) return;
+      setIsNotificationOpen(false);
+      setIsProfileOpen(false);
+      setIsSearchOpen(false);
+    };
+    void resetDropdowns();
+    return () => {
+      active = false;
+    };
   }, [pathname]);
 
   // Authentication guard for student portal
@@ -365,17 +427,8 @@ export default function StudentLayout({
 
   const handleGoToNotifications = (notificationId?: string) => {
     if (typeof window !== "undefined") {
-      const isRemembered = localStorage.getItem("lpu_mess_remember") === "true";
-      const token =
-        sessionStorage.getItem("lpu_mess_jwt") ||
-        (isRemembered ? localStorage.getItem("lpu_mess_jwt") : null);
-      if (token) {
-        document.cookie = `lpu_mess_jwt=${token}; path=/; SameSite=Lax`;
-      }
       if (notificationId) {
-        const stored = getStoredNotifications();
-        const updated = stored.map((n) => (n.id === notificationId ? { ...n, isRead: true } : n));
-        saveStoredNotifications(updated);
+        markNotificationReadInLayout(notificationId);
       }
       window.dispatchEvent(new CustomEvent("resetNotificationsCategory"));
     }
@@ -762,7 +815,9 @@ export default function StudentLayout({
                             className={styles.notificationItem}
                           >
                             <div className={styles.notificationItemTitle}>{notif.title}</div>
-                            <div className={styles.notificationItemBody}>{notif.body}</div>
+                            <div className={styles.notificationItemBody}>
+                              {stripMarkdownAndTags(notif.body)}
+                            </div>
                             <div className={styles.notificationItemTime}>{notif.time}</div>
                           </Link>
                         ))

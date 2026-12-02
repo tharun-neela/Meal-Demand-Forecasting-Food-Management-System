@@ -1,9 +1,15 @@
 "use client";
 
-import { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import dynamic from "next/dynamic";
 import styles from "./analytics.module.css";
 import PerformanceProfiler from "@/components/PerformanceProfiler";
+import { DEFAULT_STUDENTS, type MealPlanType } from "@/app/mess-admin/students/studentsData";
+import {
+  analyzeMealHistoryLocally,
+  type LiveScanRecord,
+  type MealPlanRecommendation,
+} from "@/lib/mealPlanAdvisor";
 
 // Dynamic import for Recharts chart to code-split and avoid dev-mode compilation lag
 const MealAnalyticsChart = dynamic(() => import("./MealAnalyticsChart"), {
@@ -117,30 +123,57 @@ interface MonthlyMealRecord {
 }
 
 const MONTHLY_MEAL_ACCESS_DATA: MonthlyMealRecord[] = [
-  { month: "Jan", fullName: "January", breakfast: 30, lunch: 29, snacks: 24, dinner: 28 },
-  { month: "Feb", fullName: "February", breakfast: 26, lunch: 27, snacks: 20, dinner: 26 },
-  { month: "Mar", fullName: "March", breakfast: 29, lunch: 30, snacks: 25, dinner: 29 },
-  { month: "Apr", fullName: "April", breakfast: 28, lunch: 29, snacks: 22, dinner: 28 },
-  { month: "May", fullName: "May", breakfast: 18, lunch: 20, snacks: 14, dinner: 19 },
-  { month: "Jun", fullName: "June", breakfast: 5, lunch: 6, snacks: 4, dinner: 6 },
-  { month: "Jul", fullName: "July", breakfast: 12, lunch: 15, snacks: 10, dinner: 14 },
-  { month: "Aug", fullName: "August", breakfast: 29, lunch: 31, snacks: 26, dinner: 30 },
-  { month: "Sep", fullName: "September", breakfast: 28, lunch: 30, snacks: 25, dinner: 29 },
-  { month: "Oct", fullName: "October", breakfast: 27, lunch: 28, snacks: 23, dinner: 28 },
-  { month: "Nov", fullName: "November", breakfast: 29, lunch: 30, snacks: 26, dinner: 30 },
-  { month: "Dec", fullName: "December", breakfast: 22, lunch: 24, snacks: 18, dinner: 22 },
+  { month: "Jan", fullName: "January", breakfast: 5, lunch: 29, snacks: 7, dinner: 28 },
+  { month: "Feb", fullName: "February", breakfast: 4, lunch: 27, snacks: 6, dinner: 26 },
+  { month: "Mar", fullName: "March", breakfast: 5, lunch: 30, snacks: 8, dinner: 29 },
+  { month: "Apr", fullName: "April", breakfast: 4, lunch: 29, snacks: 7, dinner: 28 },
+  { month: "May", fullName: "May", breakfast: 3, lunch: 20, snacks: 4, dinner: 19 },
+  { month: "Jun", fullName: "June", breakfast: 1, lunch: 6, snacks: 1, dinner: 6 },
+  { month: "Jul", fullName: "July", breakfast: 2, lunch: 15, snacks: 3, dinner: 14 },
+  { month: "Aug", fullName: "August", breakfast: 5, lunch: 31, snacks: 8, dinner: 30 },
+  { month: "Sep", fullName: "September", breakfast: 4, lunch: 30, snacks: 7, dinner: 29 },
+  { month: "Oct", fullName: "October", breakfast: 5, lunch: 28, snacks: 6, dinner: 28 },
+  { month: "Nov", fullName: "November", breakfast: 4, lunch: 30, snacks: 7, dinner: 30 },
+  { month: "Dec", fullName: "December", breakfast: 4, lunch: 24, snacks: 5, dinner: 22 },
 ];
+
+const ATTENDANCE_STORAGE_KEY = "student_meal_attendance_records";
+
+interface BotChatMessage {
+  id: string;
+  role: "bot" | "user";
+  text: string;
+}
 
 export default function MealAnalyticsPage() {
   const [showInfoModal, setShowInfoModal] = useState<boolean>(false);
   const [hoveredSlice, setHoveredSlice] = useState<string | null>(null);
 
   // Grouped bar chart controls
-  const [isMounted, setIsMounted] = useState<boolean>(false);
   const [selectedFilter, setSelectedFilter] = useState<string>("all");
   const [isFilterOpen, setIsFilterOpen] = useState<boolean>(false);
-  const [selectedYear, setSelectedYear] = useState<string>("2024");
+  const [selectedYear, setSelectedYear] = useState<string>("2026");
   const [isYearDropdownOpen, setIsYearDropdownOpen] = useState<boolean>(false);
+
+  // Student identity & AI Meal Plan Advisor state
+  const [studentName, setStudentName] = useState<string>("Tharun Neela");
+  const [currentPlan, setCurrentPlan] = useState<MealPlanType>("4 Meal");
+  const [liveScans, setLiveScans] = useState<LiveScanRecord[]>([]);
+  const [isAnalyzingPlan, setIsAnalyzingPlan] = useState<boolean>(false);
+  const [planRecommendation, setPlanRecommendation] = useState<MealPlanRecommendation>(() =>
+    analyzeMealHistoryLocally({
+      currentPlan: "4 Meal",
+      monthlyData: MONTHLY_MEAL_ACCESS_DATA,
+      liveScans: [],
+    })
+  );
+
+  // Interactive AI Bot Chat modal state
+  const chatMsgIdRef = useRef<number>(0);
+  const [showBotModal, setShowBotModal] = useState<boolean>(false);
+  const [chatInput, setChatInput] = useState<string>("");
+  const [isChatLoading, setIsChatLoading] = useState<boolean>(false);
+  const [chatMessages, setChatMessages] = useState<BotChatMessage[]>([]);
 
   // Simultaneous rapid count-up state for cards & donut graph
   const [counts, setCounts] = useState({
@@ -152,21 +185,21 @@ export default function MealAnalyticsPage() {
   });
 
   useEffect(() => {
-    setIsMounted(true);
-
     const prefersReducedMotion =
       typeof window !== "undefined" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     if (prefersReducedMotion) {
-      setCounts({
-        accessed: 170,
-        missed: 30,
-        moneyLost: 1500,
-        waste: 83,
-        attendance: 80,
+      const id = requestAnimationFrame(() => {
+        setCounts({
+          accessed: 170,
+          missed: 30,
+          moneyLost: 1500,
+          waste: 83,
+          attendance: 80,
+        });
       });
-      return;
+      return () => cancelAnimationFrame(id);
     }
 
     const duration = 1200; // 1.2s rapid simultaneous counter
@@ -210,6 +243,165 @@ export default function MealAnalyticsPage() {
       }
     };
   }, []);
+
+  const runAiMealPlanAnalysis = useCallback(
+    async (scans: LiveScanRecord[], plan: MealPlanType, name: string) => {
+      await Promise.resolve();
+      setIsAnalyzingPlan(true);
+
+      // Immediate local calculation while AI enriches insight
+      const localBaseline = analyzeMealHistoryLocally({
+        currentPlan: plan,
+        monthlyData: MONTHLY_MEAL_ACCESS_DATA,
+        liveScans: scans,
+      });
+      setPlanRecommendation(localBaseline);
+
+      try {
+        const res = await fetch("/api/meal-plan-ai", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "recommend",
+            studentName: name,
+            currentPlan: plan,
+            monthlyData: MONTHLY_MEAL_ACCESS_DATA,
+            liveScans: scans,
+          }),
+        });
+        const json = await res.json();
+        if (res.ok && json?.success && json.data) {
+          setPlanRecommendation(json.data as MealPlanRecommendation);
+        }
+      } catch {
+        // Keep baseline smart recommendation if network fails
+      } finally {
+        setIsAnalyzingPlan(false);
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    let active = true;
+
+    const loadStudentScanContext = async () => {
+      await Promise.resolve();
+      if (!active) return;
+
+      let resolvedName = "Tharun Neela";
+      let resolvedPlan: MealPlanType = "4 Meal";
+      let scans: LiveScanRecord[] = [];
+
+      try {
+        const userId = localStorage.getItem("lpu_user_id") || "12204918";
+        const storedName = localStorage.getItem("lpu_user_name");
+        const matchedStudent = DEFAULT_STUDENTS.find((s) => s.registrationNo === userId);
+        if (matchedStudent) {
+          resolvedName = matchedStudent.name;
+          resolvedPlan = matchedStudent.mealType;
+        }
+        if (storedName) resolvedName = storedName;
+
+        const rawScans = localStorage.getItem(ATTENDANCE_STORAGE_KEY);
+        if (rawScans) {
+          const parsed = JSON.parse(rawScans);
+          if (Array.isArray(parsed)) scans = parsed as LiveScanRecord[];
+        }
+      } catch {
+        // ignore storage errors
+      }
+
+      if (!active) return;
+      setStudentName(resolvedName);
+      setCurrentPlan(resolvedPlan);
+      setLiveScans(scans);
+
+      await runAiMealPlanAnalysis(scans, resolvedPlan, resolvedName);
+    };
+
+    void loadStudentScanContext();
+
+    const handleSync = () => {
+      void loadStudentScanContext();
+    };
+    window.addEventListener("mealAttendanceUpdated", handleSync);
+    window.addEventListener("storage", handleSync);
+    return () => {
+      active = false;
+      window.removeEventListener("mealAttendanceUpdated", handleSync);
+      window.removeEventListener("storage", handleSync);
+    };
+  }, [runAiMealPlanAnalysis]);
+
+  const handleOpenBotChat = () => {
+    setChatMessages((prev) => {
+      if (prev.length > 0) return prev;
+      return [
+        {
+          id: "bot-welcome",
+          role: "bot",
+          text: `${planRecommendation.headline}. ${planRecommendation.interpretation} Ask me anything about your scan history or next year's meal plan!`,
+        },
+      ];
+    });
+    setShowBotModal(true);
+  };
+
+  const handleAskBotQuestion = async (questionText: string) => {
+    const trimmed = questionText.trim();
+    if (!trimmed || isChatLoading) return;
+
+    chatMsgIdRef.current += 1;
+    const userMsg: BotChatMessage = {
+      id: `usr-${chatMsgIdRef.current}`,
+      role: "user",
+      text: trimmed,
+    };
+    setChatMessages((prev) => [...prev, userMsg]);
+    setChatInput("");
+    setIsChatLoading(true);
+
+    try {
+      const res = await fetch("/api/meal-plan-ai", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "chat",
+          studentName,
+          currentPlan,
+          monthlyData: MONTHLY_MEAL_ACCESS_DATA,
+          liveScans,
+          question: trimmed,
+        }),
+      });
+      const json = await res.json();
+      const replyText =
+        res.ok && json?.success && typeof json.reply === "string"
+          ? json.reply
+          : `${planRecommendation.headline}. ${planRecommendation.nextYearAction}`;
+
+      chatMsgIdRef.current += 1;
+      const botId = `bot-${chatMsgIdRef.current}`;
+      setChatMessages((prev) => [
+        ...prev,
+        { id: botId, role: "bot", text: replyText },
+      ]);
+    } catch {
+      chatMsgIdRef.current += 1;
+      const botId = `bot-${chatMsgIdRef.current}`;
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          id: botId,
+          role: "bot",
+          text: `${planRecommendation.headline}. ${planRecommendation.nextYearAction}`,
+        },
+      ]);
+    } finally {
+      setIsChatLoading(false);
+    }
+  };
 
   // SVG Geometry
   const cx = 105;
@@ -321,7 +513,7 @@ export default function MealAnalyticsPage() {
                   className={styles.yearDropdownMenu}
                   onClick={(e) => e.stopPropagation()}
                 >
-                  {["2024", "2025"].map((yr) => (
+                  {["2024", "2025", "2026"].map((yr) => (
                     <button
                       key={yr}
                       type="button"
@@ -518,6 +710,124 @@ export default function MealAnalyticsPage() {
               </span>
             </div>
           </div>
+
+          {/* AI Meal Plan Recommendation Card beside Attendance */}
+          <div className={styles.aiPlanBotCard} aria-label="AI Meal Plan Advisor">
+            <div className={styles.aiCardTopRow}>
+              <div className={styles.aiTitleGroup}>
+                <div className={styles.aiBotIconBadge} aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M12 8V4H8" />
+                    <rect width="16" height="12" x="4" y="8" rx="2" />
+                    <path d="M2 14h2" />
+                    <path d="M20 14h2" />
+                    <path d="M15 13v2" />
+                    <path d="M9 13v2" />
+                  </svg>
+                </div>
+                <div>
+                  <h3 className={styles.aiCardTitle}>
+                    <span>AI Plan Advisor</span>
+                    <span className={styles.aiEngineTag}>
+                      {isAnalyzingPlan
+                        ? "Analyzing..."
+                        : planRecommendation.source === "nvidia-nim"
+                          ? "NVIDIA AI"
+                          : "Smart AI"}
+                    </span>
+                  </h3>
+                  <p className={styles.aiCardSubtitle}>
+                    Next-year plan suggestion from your scan &amp; approval history
+                  </p>
+                </div>
+              </div>
+
+              <span className={styles.aiPlanPill}>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+                {planRecommendation.recommendedPlan} ({planRecommendation.recommendedMealsLabel})
+              </span>
+            </div>
+
+            {/* Per-Meal Approved Scan Rates (2x2 compact grid) */}
+            <div className={styles.aiSessionGrid}>
+              {planRecommendation.sessionMetrics.map((m) => {
+                const isLow = m.attendancePercent < 45;
+                return (
+                  <div
+                    key={m.session}
+                    className={styles.aiSessionItem}
+                    title={`${m.session}: ${m.approvedScans} approved scans / ${m.totalScheduled} scheduled`}
+                  >
+                    <div className={styles.aiSessionLabelRow}>
+                      <span>{m.session}</span>
+                      <span className={isLow ? styles.aiSessionPctLow : styles.aiSessionPctGood}>
+                        {m.attendancePercent}%
+                      </span>
+                    </div>
+                    <div className={styles.aiProgressTrack}>
+                      <div
+                        className={isLow ? styles.aiProgressFillLow : styles.aiProgressFillGood}
+                        style={{ width: `${Math.min(100, Math.max(4, m.attendancePercent))}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <p className={styles.aiInterpretationText}>
+              {planRecommendation.interpretation}
+            </p>
+
+            <div className={styles.aiCardFooterRow}>
+              <div className={styles.aiSavingsPill}>
+                <span>
+                  Current: <strong>{currentPlan}</strong> &bull;{" "}
+                  {planRecommendation.estimatedAnnualSavingsInr > 0 ? (
+                    <>
+                      Save{" "}
+                      <strong className={styles.aiSavingsHighlight}>
+                        ~₹{planRecommendation.estimatedAnnualSavingsInr.toLocaleString("en-IN")}/yr
+                      </strong>
+                    </>
+                  ) : (
+                    "Optimal match"
+                  )}
+                </span>
+              </div>
+
+              <div className={styles.aiActionsGroup}>
+                <button
+                  type="button"
+                  className={styles.aiRefreshBtn}
+                  onClick={() => void runAiMealPlanAnalysis(liveScans, currentPlan, studentName)}
+                  disabled={isAnalyzingPlan}
+                  title="Re-analyze latest scan approvals"
+                  aria-label="Re-analyze meal scan history"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                    <path d="M3 3v5h5" />
+                    <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+                    <path d="M16 16h5v5" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  className={styles.aiAskBtn}
+                  onClick={handleOpenBotChat}
+                  id="ask-meal-plan-ai-btn"
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                  </svg>
+                  <span>Ask AI Bot</span>
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -712,6 +1022,93 @@ export default function MealAnalyticsPage() {
               <br />
               Total recorded waste today: <strong>{TOTAL_WASTE_KG} kg</strong> (Reduced from 96.5 kg daily baseline).
             </div>
+          </div>
+        </div>
+      )}
+      {/* Interactive AI Meal Plan Bot Dialog */}
+      {showBotModal && (
+        <div className={styles.modalBackdrop} onClick={() => setShowBotModal(false)}>
+          <div className={styles.aiChatModalCard} onClick={(e) => e.stopPropagation()}>
+            <div className={styles.modalHeader}>
+              <div>
+                <h3 className={styles.modalTitle}>AI Meal Plan Bot</h3>
+                <p style={{ margin: "0.15rem 0 0 0", fontSize: "0.78rem", color: "#64748b" }}>
+                  Recommended for next year:{" "}
+                  <strong style={{ color: "#059669" }}>
+                    {planRecommendation.recommendedPlan} ({planRecommendation.recommendedMealsLabel})
+                  </strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                className={styles.modalCloseBtn}
+                onClick={() => setShowBotModal(false)}
+                aria-label="Close AI Bot dialog"
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="18" y1="6" x2="6" y2="18" />
+                  <line x1="6" y1="6" x2="18" y2="18" />
+                </svg>
+              </button>
+            </div>
+
+            <div className={styles.aiQuickPrompts}>
+              {[
+                "Why 2 Meal Plan (Lunch & Dinner)?",
+                "How much money can I save?",
+                "How are my morning Breakfast scans?",
+              ].map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  className={styles.aiQuickPromptChip}
+                  onClick={() => void handleAskBotQuestion(q)}
+                  disabled={isChatLoading}
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
+
+            <div className={styles.aiChatMessages}>
+              {chatMessages.map((msg) => (
+                <div
+                  key={msg.id}
+                  className={msg.role === "user" ? styles.aiChatBubbleUser : styles.aiChatBubbleBot}
+                >
+                  {msg.text}
+                </div>
+              ))}
+              {isChatLoading && (
+                <div className={styles.aiChatBubbleBot}>
+                  Interpreting your meal scan &amp; approval logs...
+                </div>
+              )}
+            </div>
+
+            <form
+              className={styles.aiChatForm}
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleAskBotQuestion(chatInput);
+              }}
+            >
+              <input
+                type="text"
+                className={styles.aiChatInput}
+                placeholder="Ask about Breakfast skips, 2 Meal Plan, or savings..."
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
+                disabled={isChatLoading}
+              />
+              <button
+                type="submit"
+                className={styles.aiChatSendBtn}
+                disabled={isChatLoading || !chatInput.trim()}
+              >
+                Ask
+              </button>
+            </form>
           </div>
         </div>
       )}

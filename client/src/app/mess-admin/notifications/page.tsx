@@ -1,40 +1,23 @@
 "use client";
 
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import styles from "./adminNotifications.module.css";
 import MarkdownEditor from "../../../components/MarkdownEditor";
 import MarkdownNotificationBody from "../../../components/MarkdownNotificationBody";
 import { stripMarkdownAndTags } from "../../../lib/markdownFormatting";
+import { DEFAULT_DINING_HALLS, loadDiningHalls } from "../dining-halls/diningHallsData";
+import { getApiBaseUrl } from "../../student/menu/menuSyncHelper";
+import {
+  CampusNotificationItem,
+  CreateCampusNotificationPayload,
+  createCampusNotification,
+  deleteCampusNotification,
+  fetchNotificationsForRole,
+} from "../../../lib/notificationApi";
 
-interface NotificationItem {
-  notificationId: string;
-  title: string;
-  body: string;
-  category: "announcement" | "menu" | "timing" | "attendance" | "waste" | "general";
-  priority: "normal" | "high" | "urgent";
-  senderRole: "Mess Administrator" | "Mess Manager" | "System";
-  senderId: string;
-  senderName: string;
-  senderHallId?: string;
-  targetAudience: "All Students" | "All Mess Managers" | "Everyone" | "Specific Dining Hall";
-  targetHallId?: string;
-  time: string;
-  isRead: boolean;
-  createdAt?: string;
-}
+type NotificationItem = CampusNotificationItem;
 
-const DEFAULT_DINING_HALL_OPTIONS = [
-  "BH-01-M-1",
-  "BH-01-M-2",
-  "BH-02-M-1",
-  "BH-02-M-2",
-  "BH-03-M-1",
-  "BH-03-M-2",
-  "BH-04-M-1",
-  "BH-04-M-2",
-  "BH-10-M-1",
-  "BH-10-M-2",
-];
+const DEFAULT_DINING_HALL_OPTIONS = DEFAULT_DINING_HALLS.map((hall) => hall.name);
 
 type AdminTab = "all" | "from_managers" | "to_students" | "to_managers" | "urgent";
 
@@ -56,17 +39,55 @@ export default function MessAdminNotificationsPage() {
   // Composer Form State
   const [formTitle, setFormTitle] = useState("");
   const [formTarget, setFormTarget] = useState<NotificationItem["targetAudience"]>("All Students");
-  const [formHallId, setFormHallId] = useState("BH-01-M-1");
+  const [formHallId, setFormHallId] = useState(DEFAULT_DINING_HALL_OPTIONS[0] || "BH-01 Mess");
   const [formCategory, setFormCategory] = useState<NotificationItem["category"]>("announcement");
   const [formPriority, setFormPriority] = useState<NotificationItem["priority"]>("normal");
   const [formBody, setFormBody] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [formSuccess, setFormSuccess] = useState<string | null>(null);
 
+  const refreshDiningHalls = useCallback(async () => {
+    await Promise.resolve();
+    const localNames = loadDiningHalls().map((hall) => hall.name);
+    const merged = new Set<string>(localNames.length > 0 ? localNames : DEFAULT_DINING_HALL_OPTIONS);
+
+    try {
+      const hallsRes = await fetch(`${getApiBaseUrl()}/dining-halls`);
+      const hallsJson = await hallsRes.json();
+      if (hallsJson.success && Array.isArray(hallsJson.data)) {
+        for (const h of hallsJson.data as Array<{ hallId?: string; name?: string }>) {
+          const candidate = typeof h.name === "string" && h.name.trim()
+            ? h.name.trim()
+            : typeof h.hallId === "string" && h.hallId.trim()
+              ? h.hallId.trim()
+              : "";
+          if (candidate) merged.add(candidate);
+        }
+      }
+    } catch {
+      // Fallback silently to local dining halls
+    }
+
+    const nextOptions = Array.from(merged);
+    if (nextOptions.length > 0) {
+      setDiningHallOptions(nextOptions);
+      setFormHallId((prev) => (nextOptions.includes(prev) ? prev : nextOptions[0]));
+    }
+  }, []);
+
+  const refreshNotifications = useCallback(async () => {
+    await Promise.resolve();
+    const list = await fetchNotificationsForRole({ role: "Mess Administrator" });
+    setNotifications(list);
+  }, []);
+
   useEffect(() => {
     let active = true;
 
     const init = async () => {
+      await Promise.resolve();
+      if (!active) return;
+
       try {
         const storedId = localStorage.getItem("lpu_user_id");
         const storedName = localStorage.getItem("lpu_user_name");
@@ -76,85 +97,32 @@ export default function MessAdminNotificationsPage() {
         // ignore storage errors
       }
 
-      try {
-        const hallsRes = await fetch("http://localhost:5000/api/dining-halls");
-        const hallsJson = await hallsRes.json();
-        if (active && hallsJson.success && Array.isArray(hallsJson.data) && hallsJson.data.length > 0) {
-          const ids = hallsJson.data
-            .map((h: { hallId?: string }) => h.hallId)
-            .filter((id: unknown): id is string => typeof id === "string" && id.trim().length > 0);
-          if (ids.length > 0) {
-            setDiningHallOptions(ids);
-            setFormHallId((prev) => (ids.includes(prev) ? prev : ids[0]));
-          }
-        }
-      } catch {
-        // Fallback to default dining hall list silently
-      }
-
-      try {
-        const res = await fetch("http://localhost:5000/api/notifications?role=Mess Administrator");
-        const json = await res.json();
-        if (active && json.success && Array.isArray(json.data)) {
-          setNotifications(json.data);
-        }
-      } catch (err) {
-        console.warn("Could not fetch notifications from API, using fallback data:", err);
-        if (active) {
-          setNotifications([
-            {
-              notificationId: "ntf-admin-01",
-              title: "Upcoming End-Term Examinations Mess Timings",
-              body: "All dining halls across **BH-01 to BH-10** will serve early breakfast starting at ==6:45 AM== during the exam period from next Monday.",
-              category: "timing",
-              priority: "high",
-              senderRole: "Mess Administrator",
-              senderId: "MA-201",
-              senderName: "Dr. Rajesh Banerjee (Mess Admin)",
-              targetAudience: "All Students",
-              time: "Today, 09:30 AM",
-              isRead: false,
-            },
-            {
-              notificationId: "ntf-admin-02",
-              title: "Monthly Food Hygiene & Single-Drum Waste Auditing Guidelines",
-              body: "All Mess Managers must record single-drum bulk waste daily by **3:00 PM** and **10:00 PM**. Any extra food prepared must be recorded in the extra food field.",
-              category: "waste",
-              priority: "urgent",
-              senderRole: "Mess Administrator",
-              senderId: "MA-201",
-              senderName: "Dr. Rajesh Banerjee (Mess Admin)",
-              targetAudience: "All Mess Managers",
-              time: "Today, 10:00 AM",
-              isRead: false,
-            },
-            {
-              notificationId: "ntf-mgr-01",
-              title: "Special North-Indian Feast on Friday Dinner",
-              body: "BH-01 Dining Hall 1 will be serving Shahi Paneer, Dal Makhani, Gulab Jamun, and Garlic Naan this Friday. Kindly confirm your attendance poll.",
-              category: "menu",
-              priority: "normal",
-              senderRole: "Mess Manager",
-              senderId: "MM-101",
-              senderName: "Mr. Ramesh Verma (Mess Manager)",
-              senderHallId: "BH-01-M-1",
-              targetAudience: "Specific Dining Hall",
-              targetHallId: "BH-01-M-1",
-              time: "Today, 11:15 AM",
-              isRead: false,
-            },
-          ]);
-        }
-      } finally {
-        if (active) setIsLoading(false);
-      }
+      await Promise.all([refreshDiningHalls(), refreshNotifications()]);
+      if (active) setIsLoading(false);
     };
 
     void init();
+
+    const handleSync = () => {
+      void refreshNotifications();
+    };
+    const handleHallsSync = () => {
+      void refreshDiningHalls();
+    };
+
+    window.addEventListener("notificationsUpdated", handleSync);
+    window.addEventListener("diningHallsUpdated", handleHallsSync);
+    window.addEventListener("storage", handleSync);
+    window.addEventListener("storage", handleHallsSync);
+
     return () => {
       active = false;
+      window.removeEventListener("notificationsUpdated", handleSync);
+      window.removeEventListener("diningHallsUpdated", handleHallsSync);
+      window.removeEventListener("storage", handleSync);
+      window.removeEventListener("storage", handleHallsSync);
     };
-  }, []);
+  }, [refreshDiningHalls, refreshNotifications]);
 
   // Auto-dismiss success banner
   useEffect(() => {
@@ -217,7 +185,7 @@ export default function MessAdminNotificationsPage() {
     setIsSubmitting(true);
     setFormError(null);
 
-    const payload = {
+    const payload: CreateCampusNotificationPayload = {
       title: formTitle.trim(),
       body: formBody.trim(),
       category: formCategory,
@@ -230,25 +198,22 @@ export default function MessAdminNotificationsPage() {
     };
 
     try {
-      const res = await fetch("http://localhost:5000/api/notifications", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
+      const { data, source } = await createCampusNotification(payload);
 
-      const json = await res.json();
-      if (!res.ok) {
-        throw new Error(json.message || "Failed to publish notification.");
-      }
-
-      setNotifications((prev) => [json.data, ...prev]);
+      setNotifications((prev) => [
+        data,
+        ...prev.filter((n) => n.notificationId !== data.notificationId),
+      ]);
       setFormTitle("");
       setFormBody("");
       setFormTarget("All Students");
       setFormPriority("normal");
       setFormCategory("announcement");
-      setFormSuccess("Notification broadcast successfully.");
-      window.dispatchEvent(new Event("notificationsUpdated"));
+      setFormSuccess(
+        source === "server"
+          ? "Notification broadcast successfully."
+          : "Notification published to shared portal feed."
+      );
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Failed to broadcast notification.";
       setFormError(msg);
@@ -281,15 +246,8 @@ export default function MessAdminNotificationsPage() {
   // Revoke / Delete Notification
   const handleDeleteNotification = async (notificationId: string) => {
     setConfirmRevokeId(null);
-    try {
-      await fetch(`http://localhost:5000/api/notifications/${notificationId}`, {
-        method: "DELETE",
-      });
-    } catch (err) {
-      console.error("Delete failed:", err);
-    } finally {
-      setNotifications((prev) => prev.filter((n) => n.notificationId !== notificationId));
-    }
+    await deleteCampusNotification(notificationId);
+    setNotifications((prev) => prev.filter((n) => n.notificationId !== notificationId));
   };
 
   return (

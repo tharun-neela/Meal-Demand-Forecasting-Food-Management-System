@@ -8,6 +8,11 @@ import {
   getStoredNotifications,
   saveStoredNotifications,
 } from "./notificationData";
+import {
+  fetchNotificationsForRole,
+  markCampusNotificationRead,
+  mergeStudentFeedWithLocal,
+} from "../../../lib/notificationApi";
 
 type FilterTab =
   | "all"
@@ -39,45 +44,42 @@ export default function NotificationsPage() {
 
   // Sync notifications from shared storage and live backend API
   useEffect(() => {
-    const local = getStoredNotifications();
-    setNotifications(local);
+    let active = true;
 
-    // Fetch live notifications from backend API
-    const loadLiveNotifications = async () => {
+    const syncNotifications = async () => {
+      await Promise.resolve();
+      if (!active) return;
+
+      let storedHall = "BH-01-M-1";
+      let storedUserId = "";
       try {
-        const storedHall = localStorage.getItem("lpu_user_hall_id") || "BH-01-M-1";
-        const res = await fetch(`http://localhost:5000/api/notifications?role=Student&hallId=${encodeURIComponent(storedHall)}`);
-        const json = await res.json();
-        if (json.success && Array.isArray(json.data) && json.data.length > 0) {
-          const apiItems: NotificationItem[] = json.data.map((item: any) => ({
-            id: item.notificationId,
-            category: item.category === "general" ? "announcement" : item.category,
-            title: item.title,
-            body: item.body,
-            time: item.time,
-            isRead: item.isRead || false,
-          }));
-
-          // Merge: Put live API notifications at top, preventing duplicates
-          const apiIds = new Set(apiItems.map((n) => n.id));
-          const uniqueLocal = local.filter((n) => !apiIds.has(n.id));
-          setNotifications([...apiItems, ...uniqueLocal]);
-        }
-      } catch (err) {
-        // Fallback silently to local items
+        storedHall = localStorage.getItem("lpu_user_hall_id") || "BH-01-M-1";
+        storedUserId = localStorage.getItem("lpu_user_id") || "";
+      } catch {
+        // ignore storage errors
       }
+
+      const local = getStoredNotifications();
+      const apiItems = await fetchNotificationsForRole({
+        role: "Student",
+        hallId: storedHall,
+        userId: storedUserId || undefined,
+      });
+      if (!active) return;
+
+      setNotifications(mergeStudentFeedWithLocal(apiItems, local));
     };
 
-    loadLiveNotifications();
+    void syncNotifications();
 
     const handleSync = () => {
-      setNotifications(getStoredNotifications());
-      loadLiveNotifications();
+      void syncNotifications();
     };
 
     window.addEventListener("notificationsUpdated", handleSync);
     window.addEventListener("storage", handleSync);
     return () => {
+      active = false;
       window.removeEventListener("notificationsUpdated", handleSync);
       window.removeEventListener("storage", handleSync);
     };
@@ -122,14 +124,18 @@ export default function NotificationsPage() {
     const target = notifications.find((n) => n.id === id);
     if (!target || target.isRead) return; // Do not mark unread if already read!
 
-    const next = notifications.map((n) => {
-      if (n.id === id) {
-        return { ...n, isRead: true };
-      }
-      return n;
-    });
-    setNotifications(next);
-    saveStoredNotifications(next);
+    setNotifications((prev) =>
+      prev.map((n) => (n.id === id ? { ...n, isRead: true } : n))
+    );
+
+    void markCampusNotificationRead(id);
+
+    const localStored = getStoredNotifications();
+    if (localStored.some((n) => n.id === id)) {
+      saveStoredNotifications(
+        localStored.map((n) => (n.id === id ? { ...n, isRead: true } : n))
+      );
+    }
   };
 
   const displayedNotifications = notifications.filter((item) => {

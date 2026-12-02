@@ -4,23 +4,15 @@ import { useState, useEffect, useMemo, useCallback } from "react";
 import styles from "./managerNotifications.module.css";
 import MarkdownNotificationBody from "../../../components/MarkdownNotificationBody";
 import { stripMarkdownAndTags } from "../../../lib/markdownFormatting";
+import {
+  CampusNotificationItem,
+  CreateCampusNotificationPayload,
+  createCampusNotification,
+  deleteCampusNotification,
+  fetchNotificationsForRole,
+} from "../../../lib/notificationApi";
 
-interface NotificationItem {
-  notificationId: string;
-  title: string;
-  body: string;
-  category: "announcement" | "menu" | "timing" | "attendance" | "waste" | "general";
-  priority: "normal" | "high" | "urgent";
-  senderRole: "Mess Administrator" | "Mess Manager" | "System";
-  senderId: string;
-  senderName: string;
-  senderHallId?: string;
-  targetAudience: "All Students" | "All Mess Managers" | "Everyone" | "Specific Dining Hall";
-  targetHallId?: string;
-  time: string;
-  isRead: boolean;
-  createdAt?: string;
-}
+type NotificationItem = CampusNotificationItem;
 
 type TabType = "all" | "sent" | "admin" | "urgent";
 
@@ -45,70 +37,71 @@ export default function MessManagerNotificationsPage() {
   const [formBody, setFormBody] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
 
-  useEffect(() => {
-    try {
-      const storedId = localStorage.getItem("lpu_user_id");
-      const storedName = localStorage.getItem("lpu_user_name");
-      const storedHall = localStorage.getItem("lpu_user_hall_id");
-      if (storedId) setManagerId(storedId);
-      if (storedName) setManagerName(storedName);
-      if (storedHall) setHallId(storedHall);
-    } catch {
-      // ignore
-    }
-  }, []);
-
-  const fetchNotifications = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      const url = `http://localhost:5000/api/notifications?role=Mess Manager&hallId=${encodeURIComponent(
-        hallId
-      )}&userId=${encodeURIComponent(managerId)}`;
-      const res = await fetch(url);
-      const json = await res.json();
-      if (json.success && Array.isArray(json.data)) {
-        setNotifications(json.data);
-      }
-    } catch (err) {
-      console.warn("Could not fetch notifications from API, using fallback data:", err);
-      // Fallback sample data if server unreachable
-      setNotifications([
-        {
-          notificationId: "ntf-admin-02",
-          title: "Monthly Food Hygiene & Single-Drum Waste Auditing Guidelines",
-          body: "All Mess Managers must record single-drum bulk waste daily by 3:00 PM and 10:00 PM. Any extra food prepared must be entered into the extra food field.",
-          category: "waste",
-          priority: "urgent",
-          senderRole: "Mess Administrator",
-          senderId: "MA-201",
-          senderName: "Dr. Rajesh Banerjee (Mess Admin)",
-          targetAudience: "All Mess Managers",
-          time: "Today, 10:00 AM",
-          isRead: false,
-        },
-        {
-          notificationId: "ntf-mgr-01",
-          title: "Special North-Indian Feast on Friday Dinner",
-          body: `Dining Hall ${hallId} will be serving Shahi Paneer, Dal Makhani, Gulab Jamun, and Garlic Naan this Friday. Kindly confirm your attendance poll.`,
-          category: "menu",
-          priority: "normal",
-          senderRole: "Mess Manager",
-          senderId: managerId,
-          senderName: `${managerName} (Mess Manager)`,
-          senderHallId: hallId,
-          targetAudience: "Specific Dining Hall",
-          targetHallId: hallId,
-          time: "Today, 11:15 AM",
-          isRead: false,
-        },
-      ]);
-    } finally {
+  const fetchNotifications = useCallback(
+    async (overrideHallId?: string, overrideManagerId?: string) => {
+      await Promise.resolve();
+      const targetHall = overrideHallId ?? hallId;
+      const targetUser = overrideManagerId ?? managerId;
+      const list = await fetchNotificationsForRole({
+        role: "Mess Manager",
+        hallId: targetHall,
+        userId: targetUser,
+      });
+      setNotifications(list);
       setIsLoading(false);
-    }
-  }, [hallId, managerId, managerName]);
+    },
+    [hallId, managerId]
+  );
 
   useEffect(() => {
-    fetchNotifications();
+    let active = true;
+
+    const init = async () => {
+      await Promise.resolve();
+      if (!active) return;
+
+      let resolvedId = "MM-101";
+      let resolvedHall = "BH-01-M-1";
+      try {
+        const storedId = localStorage.getItem("lpu_user_id");
+        const storedName = localStorage.getItem("lpu_user_name");
+        const storedHall = localStorage.getItem("lpu_user_hall_id");
+        if (storedId) {
+          resolvedId = storedId;
+          setManagerId(storedId);
+        }
+        if (storedName) setManagerName(storedName);
+        if (storedHall) {
+          resolvedHall = storedHall;
+          setHallId(storedHall);
+        }
+      } catch {
+        // ignore storage errors
+      }
+
+      const list = await fetchNotificationsForRole({
+        role: "Mess Manager",
+        hallId: resolvedHall,
+        userId: resolvedId,
+      });
+      if (active) {
+        setNotifications(list);
+        setIsLoading(false);
+      }
+    };
+
+    void init();
+
+    const handleSync = () => {
+      void fetchNotifications();
+    };
+    window.addEventListener("notificationsUpdated", handleSync);
+    window.addEventListener("storage", handleSync);
+    return () => {
+      active = false;
+      window.removeEventListener("notificationsUpdated", handleSync);
+      window.removeEventListener("storage", handleSync);
+    };
   }, [fetchNotifications]);
 
   // Compute KPI Counts
@@ -159,7 +152,7 @@ export default function MessManagerNotificationsPage() {
     setIsSubmitting(true);
     setFormError(null);
 
-    const payload = {
+    const payload: CreateCampusNotificationPayload = {
       title: formTitle.trim(),
       body: formBody.trim(),
       category: formCategory,
@@ -173,27 +166,22 @@ export default function MessManagerNotificationsPage() {
     };
 
     try {
-      const res = await fetch("http://localhost:5000/api/notifications", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-
-      const json = await res.json();
-      if (!res.ok) {
-        throw new Error(json.message || "Failed to broadcast announcement.");
-      }
+      const { data } = await createCampusNotification(payload);
 
       // Add to local state immediately
-      setNotifications((prev) => [json.data, ...prev]);
+      setNotifications((prev) => [
+        data,
+        ...prev.filter((n) => n.notificationId !== data.notificationId),
+      ]);
       setIsModalOpen(false);
       setFormTitle("");
       setFormBody("");
       setFormCategory("announcement");
       setFormPriority("normal");
       setFormTarget("Specific Dining Hall");
-    } catch (err: any) {
-      setFormError(err.message || "Failed to broadcast announcement.");
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Failed to broadcast announcement.";
+      setFormError(msg);
     } finally {
       setIsSubmitting(false);
     }
@@ -203,16 +191,8 @@ export default function MessManagerNotificationsPage() {
   const handleDeleteNotification = async (notificationId: string) => {
     if (!window.confirm("Are you sure you want to revoke/delete this announcement?")) return;
 
-    try {
-      await fetch(`http://localhost:5000/api/notifications/${notificationId}`, {
-        method: "DELETE",
-      });
-      setNotifications((prev) => prev.filter((n) => n.notificationId !== notificationId));
-    } catch (err) {
-      console.error("Delete failed:", err);
-      // Remove optimistically
-      setNotifications((prev) => prev.filter((n) => n.notificationId !== notificationId));
-    }
+    await deleteCampusNotification(notificationId);
+    setNotifications((prev) => prev.filter((n) => n.notificationId !== notificationId));
   };
 
   return (
@@ -482,7 +462,9 @@ export default function MessManagerNotificationsPage() {
                     <select
                       id="form-target"
                       value={formTarget}
-                      onChange={(e) => setFormTarget(e.target.value as any)}
+                      onChange={(e) =>
+                        setFormTarget(e.target.value as "All Students" | "Specific Dining Hall")
+                      }
                       className={styles.formSelect}
                     >
                       <option value="Specific Dining Hall">
@@ -497,7 +479,9 @@ export default function MessManagerNotificationsPage() {
                     <select
                       id="form-category"
                       value={formCategory}
-                      onChange={(e) => setFormCategory(e.target.value as any)}
+                      onChange={(e) =>
+                        setFormCategory(e.target.value as NotificationItem["category"])
+                      }
                       className={styles.formSelect}
                     >
                       <option value="announcement">Announcement</option>
@@ -514,7 +498,9 @@ export default function MessManagerNotificationsPage() {
                   <select
                     id="form-priority"
                     value={formPriority}
-                    onChange={(e) => setFormPriority(e.target.value as any)}
+                    onChange={(e) =>
+                      setFormPriority(e.target.value as NotificationItem["priority"])
+                    }
                     className={styles.formSelect}
                   >
                     <option value="normal">Normal Priority</option>
