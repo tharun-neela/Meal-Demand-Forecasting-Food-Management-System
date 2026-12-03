@@ -9,7 +9,10 @@ import {
   FeedbackStatus,
   FEEDBACK_STORAGE_KEY,
   INITIAL_MOCK_FEEDBACKS,
+  fetchFeedbacksFromDb,
+  updateFeedbackInDb,
 } from "../../mess-admin/feedback/feedbackData";
+import { useRealtimeSync } from "../../../lib/realtimeSync";
 
 export default function MessManagerFeedbackPage() {
   const [feedbacks, setFeedbacks] = useState<StudentFeedback[]>([]);
@@ -30,43 +33,71 @@ export default function MessManagerFeedbackPage() {
   const [replyStatus, setReplyStatus] = useState<FeedbackStatus>("resolved");
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
 
-  // Load manager identity & feedbacks on mount
-  useEffect(() => {
+  const refreshManagerFeedbacks = useCallback(async () => {
     try {
-      const storedId = localStorage.getItem("lpu_user_id");
-      const storedName = localStorage.getItem("lpu_user_name");
-      const storedHall = localStorage.getItem("lpu_user_hall_id");
-
-      if (storedName) setManagerName(storedName);
-      if (storedHall) {
-        setManagerHallId(storedHall);
-        if (storedHall.includes("BH-01")) setManagerHallName("BH-01 Mess");
-        else if (storedHall.includes("BH-02")) setManagerHallName("BH-02 Mess");
-        else if (storedHall.includes("BH-03")) setManagerHallName("BH-03 Mess");
-        else if (storedHall.includes("BH-04")) setManagerHallName("BH-04 Mess");
-        else if (storedHall.includes("BH-10")) setManagerHallName("BH-10 Mess");
+      const dbList = await fetchFeedbacksFromDb();
+      setFeedbacks(dbList);
+      try {
+        localStorage.setItem(FEEDBACK_STORAGE_KEY, JSON.stringify(dbList));
+      } catch {
+        // ignore storage quota errors
       }
     } catch {
-      // ignore
-    }
-
-    try {
-      const raw = localStorage.getItem(FEEDBACK_STORAGE_KEY);
-      if (raw === null) {
-        localStorage.setItem(FEEDBACK_STORAGE_KEY, JSON.stringify(INITIAL_MOCK_FEEDBACKS));
-        setFeedbacks(INITIAL_MOCK_FEEDBACKS);
-        return;
+      try {
+        const raw = localStorage.getItem(FEEDBACK_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            setFeedbacks(parsed);
+            return;
+          }
+        }
+      } catch {
+        // fallback below
       }
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        setFeedbacks(parsed);
-        return;
-      }
-      setFeedbacks(INITIAL_MOCK_FEEDBACKS);
-    } catch {
       setFeedbacks(INITIAL_MOCK_FEEDBACKS);
     }
   }, []);
+
+  useRealtimeSync(["feedbacks", "students"], () => {
+    void refreshManagerFeedbacks();
+  });
+
+  // Load manager identity & feedbacks on mount
+  useEffect(() => {
+    let active = true;
+    const init = async () => {
+      await Promise.resolve();
+      if (!active) return;
+      try {
+        const storedName = localStorage.getItem("lpu_user_name");
+        const storedHall = localStorage.getItem("lpu_user_hall_id");
+        const storedHallName = localStorage.getItem("lpu_user_hall_name");
+
+        if (storedName) setManagerName(storedName);
+        if (storedHall) {
+          setManagerHallId(storedHall);
+          if (storedHallName) {
+            setManagerHallName(storedHallName);
+          } else {
+            const match = storedHall.match(/(bh|gh)-?0*(\d+)/i);
+            if (match) {
+              setManagerHallName(
+                `${match[1].toUpperCase()}-${String(Number(match[2])).padStart(2, "0")} Mess`
+              );
+            }
+          }
+        }
+      } catch {
+        // ignore
+      }
+      await refreshManagerFeedbacks();
+    };
+    void init();
+    return () => {
+      active = false;
+    };
+  }, [refreshManagerFeedbacks]);
 
   // Save back to localStorage
   const saveFeedbacks = useCallback((updated: StudentFeedback[]) => {
@@ -147,18 +178,22 @@ export default function MessManagerFeedbackPage() {
     e.preventDefault();
     if (!replyTargetFeedback) return;
 
+    const targetId = replyTargetFeedback.id;
+    const replyVal = replyText.trim();
+    const repliedTime = new Date().toLocaleDateString("en-IN", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+
     const updated = feedbacks.map((fb) => {
-      if (fb.id === replyTargetFeedback.id) {
+      if (fb.id === targetId) {
         return {
           ...fb,
-          adminReply: replyText.trim(),
-          repliedAt: new Date().toLocaleDateString("en-IN", {
-            day: "numeric",
-            month: "short",
-            year: "numeric",
-            hour: "2-digit",
-            minute: "2-digit",
-          }),
+          adminReply: replyVal,
+          repliedAt: repliedTime,
           status: replyStatus,
         };
       }
@@ -168,6 +203,12 @@ export default function MessManagerFeedbackPage() {
     saveFeedbacks(updated);
     setReplyTargetFeedback(null);
     setReplyText("");
+
+    void updateFeedbackInDb(targetId, {
+      adminReply: replyVal,
+      repliedAt: repliedTime,
+      status: replyStatus,
+    }).catch(() => {});
   };
 
   return (

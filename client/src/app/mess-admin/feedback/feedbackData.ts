@@ -276,3 +276,65 @@ export function saveFeedbacks(feedbacks: StudentFeedback[]): void {
     console.error("Error saving feedbacks", err);
   }
 }
+
+function getFeedbackApiBase(): string {
+  if (typeof process !== "undefined" && process.env.NEXT_PUBLIC_API_URL) {
+    return process.env.NEXT_PUBLIC_API_URL.replace(/\/$/, "");
+  }
+  return "http://localhost:5000/api";
+}
+
+export async function fetchFeedbacksFromDb(filters?: {
+  hallId?: string;
+  studentId?: string;
+}): Promise<StudentFeedback[]> {
+  const params = new URLSearchParams();
+  if (filters?.hallId && filters.hallId !== "all") params.set("hallId", filters.hallId);
+  if (filters?.studentId) params.set("studentId", filters.studentId);
+  const qs = params.toString() ? `?${params.toString()}` : "";
+  const res = await fetch(`${getFeedbackApiBase()}/feedbacks${qs}`, { cache: "no-store" });
+  const json = await res.json();
+  if (!res.ok || !json?.success) {
+    throw new Error(json?.message || "Failed to fetch feedbacks from MongoDB");
+  }
+  return Array.isArray(json.data) ? (json.data as StudentFeedback[]) : [];
+}
+
+export async function submitFeedbackToDb(
+  payload: Partial<StudentFeedback>
+): Promise<StudentFeedback> {
+  const res = await fetch(`${getFeedbackApiBase()}/feedbacks`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const json = await res.json();
+  if (!res.ok || !json?.success || !json?.data) {
+    throw new Error(json?.message || "Failed to submit feedback to MongoDB");
+  }
+  return json.data as StudentFeedback;
+}
+
+export async function updateFeedbackInDb(
+  id: string,
+  patch: {
+    status?: FeedbackStatus;
+    isFlagged?: boolean;
+    adminReply?: string;
+    repliedAt?: string;
+  }
+): Promise<StudentFeedback> {
+  const res = await fetch(
+    `${getFeedbackApiBase()}/feedbacks/${encodeURIComponent(id)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    }
+  );
+  const json = await res.json();
+  if (!res.ok || !json?.success || !json?.data) {
+    throw new Error(json?.message || "Failed to update feedback in MongoDB");
+  }
+  return json.data as StudentFeedback;
+}

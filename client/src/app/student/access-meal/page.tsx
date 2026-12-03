@@ -4,6 +4,11 @@ import React, { useState, useRef, useEffect, useCallback, memo } from "react";
 import Link from "next/link";
 import styles from "./accessMeal.module.css";
 import PerformanceProfiler from "@/components/PerformanceProfiler";
+import {
+  fetchStudentAttendanceFromDb,
+  recordStudentMealScanToDb,
+} from "@/lib/studentDataApi";
+import { useRealtimeSync } from "@/lib/realtimeSync";
 
 // Dynamic jsQR loader to avoid bundling heavy CV library into initial page entry chunk
 let jsQRInstance: typeof import("jsqr").default | null = null;
@@ -240,7 +245,43 @@ export default function AccessMealPage() {
   const isCooldownRef = useRef<boolean>(false);
   const isProcessingFrameRef = useRef<boolean>(false);
 
-  // Initialize ongoing meal and load attendance history from localStorage
+  const refreshAttendanceFromDb = useCallback(async () => {
+    try {
+      const studentId =
+        typeof window !== "undefined"
+          ? localStorage.getItem("lpu_user_id") || "12204918"
+          : "12204918";
+      const rows = await fetchStudentAttendanceFromDb(studentId);
+      const mapped: AttendanceRecord[] = rows.map((r) => ({
+        id: r.id,
+        mealName: r.mealName,
+        messHall: r.hallName,
+        timestamp: r.timestamp,
+        dateKey: r.dateKey,
+        qrPayload: r.qrPayload,
+        verified: r.verified,
+      }));
+      setRecentRecords(mapped);
+      if (typeof window !== "undefined") {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(mapped));
+      }
+    } catch {
+      try {
+        const stored = localStorage.getItem(STORAGE_KEY);
+        if (stored) {
+          setRecentRecords(JSON.parse(stored));
+        }
+      } catch {
+        // Ignore localStorage errors
+      }
+    }
+  }, []);
+
+  useRealtimeSync(["attendance", "students"], () => {
+    void refreshAttendanceFromDb();
+  });
+
+  // Initialize ongoing meal and load attendance history from MongoDB
   useEffect(() => {
     const updateStatus = () => {
       setMealStatus(getCurrentMealStatus());
@@ -248,19 +289,29 @@ export default function AccessMealPage() {
     updateStatus();
     const interval = setInterval(updateStatus, 15000);
 
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY);
-      if (stored) {
-        setRecentRecords(JSON.parse(stored));
-      } else {
-        setRecentRecords([]);
+    let active = true;
+    const init = async () => {
+      await Promise.resolve();
+      if (!active) return;
+      try {
+        const stored = localStorage.getItem(STORAGE_KEY);
+        if (stored) {
+          setRecentRecords(JSON.parse(stored));
+        } else {
+          setRecentRecords([]);
+        }
+      } catch {
+        // Ignore localStorage errors
       }
-    } catch {
-      // Ignore localStorage errors
-    }
+      await refreshAttendanceFromDb();
+    };
+    void init();
 
-    return () => clearInterval(interval);
-  }, []);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [refreshAttendanceFromDb]);
 
   // Dismiss modal and reset all scanning locks cleanly
   const handleDismissPopup = useCallback(() => {
@@ -449,6 +500,26 @@ export default function AccessMealPage() {
         }
         return updated;
       });
+
+      if (typeof window !== "undefined") {
+        const activeStudentId = localStorage.getItem("lpu_user_id") || "12204918";
+        const activeStudentName = localStorage.getItem("lpu_user_name") || "Student";
+        const activeHallId = localStorage.getItem("lpu_user_hall_id") || "bh-01";
+        const activeHallName =
+          localStorage.getItem("lpu_user_hall_name") || newRecord.messHall;
+        void recordStudentMealScanToDb({
+          studentId: activeStudentId,
+          studentName: activeStudentName,
+          hallId: activeHallId,
+          hallName: activeHallName,
+          mealName: newRecord.mealName,
+          mealType: status.activeMeal?.id || "dinner",
+          dateKey: newRecord.dateKey,
+          timestamp: newRecord.timestamp,
+          qrPayload: newRecord.qrPayload,
+          status: "Approved",
+        }).catch(() => {});
+      }
     },
     [stopCamera]
   );

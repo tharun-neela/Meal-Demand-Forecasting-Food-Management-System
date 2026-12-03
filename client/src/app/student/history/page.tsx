@@ -1,7 +1,14 @@
 "use client";
 
+import { syncStudentAttendanceCacheFromDb } from "@/lib/studentDataApi";
+
 import { useState, useEffect, useMemo, useRef } from "react";
 import styles from "./history.module.css";
+import { getApiBaseUrl } from "../menu/menuSyncHelper";
+import {
+  clearAllStudentPortalLocalData,
+  isStudentsCleared,
+} from "../../mess-admin/students/studentsData";
 
 export interface MealHistoryItem {
   id: string;
@@ -187,8 +194,19 @@ const MONTH_NAMES = [
   "July", "August", "September", "October", "November", "December"
 ];
 
+interface RawStoredAttendance {
+  id?: string;
+  mealName?: string;
+  dateKey?: string;
+  timestamp?: string;
+  verified?: boolean;
+  messHall?: string;
+  qrPayload?: string;
+}
+
 export default function MealHistoryPage() {
   const [liveRecords, setLiveRecords] = useState<MealHistoryItem[]>([]);
+  const [isPortalCleared, setIsPortalCleared] = useState<boolean>(false);
   const [selectedMealFilter, setSelectedMealFilter] = useState<string>("all");
   const [selectedDate, setSelectedDate] = useState<string>("");
   const [currentPage, setCurrentPage] = useState<number>(1);
@@ -206,14 +224,21 @@ export default function MealHistoryPage() {
 
   // Initialize live client date safely on mount
   useEffect(() => {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, "0");
-    const d = String(now.getDate()).padStart(2, "0");
-    const key = `${y}-${m}-${d}`;
-    setTodayKey(key);
-    setCalendarViewYear(y);
-    setCalendarViewMonth(now.getMonth());
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = String(now.getMonth() + 1).padStart(2, "0");
+      const d = String(now.getDate()).padStart(2, "0");
+      const key = `${y}-${m}-${d}`;
+      setTodayKey(key);
+      setCalendarViewYear(y);
+      setCalendarViewMonth(now.getMonth());
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Close dropdowns on outside click
@@ -232,53 +257,101 @@ export default function MealHistoryPage() {
     };
   }, []);
 
-  // Sync any real attendance records created by QR scanning
+  // Sync any real attendance records created by QR scanning and respect cleared portal state
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const formatted: MealHistoryItem[] = parsed.map((item: any, idx: number) => {
-            let mealType: "Breakfast" | "Lunch" | "Snacks" | "Dinner" = "Dinner";
-            const m = (item.mealName || "").toLowerCase();
-            if (m.includes("breakfast")) mealType = "Breakfast";
-            else if (m.includes("lunch")) mealType = "Lunch";
-            else if (m.includes("snack")) mealType = "Snacks";
+    let active = true;
 
-            const rawDate = item.dateKey || new Date().toISOString().split("T")[0];
-            const dateObj = new Date(rawDate);
-            const dateFormatted = !isNaN(dateObj.getTime())
-              ? `${dateObj.toLocaleDateString("en-US", { month: "long", day: "numeric" })},`
-              : "Today,";
-            const timePart = item.timestamp?.replace(/Today,?\s*/i, "").trim() || "12:30 PM";
+    const syncHistory = async () => {
+      await Promise.resolve();
+      if (!active) return;
 
-            const tokenNumber = 8811 - idx;
-            return {
-              id: item.id || `live-${idx}`,
-              mealType,
-              status: item.verified !== false ? "Approved" : "Not Approved",
-              dateFormatted: item.timestamp?.toLowerCase().includes("today") ? "Today," : dateFormatted,
-              timeFormatted: timePart,
-              rawDate,
-              messHall: item.messHall || "BH-01",
-              token: item.qrPayload ? `Token #${item.qrPayload.replace(/^#/, "")}` : `Token #${tokenNumber}`,
-            };
-          });
-          setLiveRecords(formatted);
+      if (isStudentsCleared()) {
+        setIsPortalCleared(true);
+        setLiveRecords([]);
+        return;
+      }
+
+      try {
+        const res = await fetch(`${getApiBaseUrl()}/students`, { cache: "no-store" });
+        const json = await res.json().catch(() => ({}));
+        if (res.ok && json?.cleared) {
+          clearAllStudentPortalLocalData();
+          if (active) {
+            setIsPortalCleared(true);
+            setLiveRecords([]);
+          }
           return;
         }
+      } catch {
+        // Offline: inspect local records below
       }
-      setLiveRecords([]);
-    } catch {
-      setLiveRecords([]);
-    }
+
+      if (!active) return;
+      setIsPortalCleared(false);
+
+      try {
+        const stored = localStorage.getItem(STORAGE_KEY);
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            const formatted: MealHistoryItem[] = (parsed as RawStoredAttendance[]).map((item, idx) => {
+              let mealType: "Breakfast" | "Lunch" | "Snacks" | "Dinner" = "Dinner";
+              const m = (item.mealName || "").toLowerCase();
+              if (m.includes("breakfast")) mealType = "Breakfast";
+              else if (m.includes("lunch")) mealType = "Lunch";
+              else if (m.includes("snack")) mealType = "Snacks";
+
+              const rawDate = item.dateKey || new Date().toISOString().split("T")[0];
+              const dateObj = new Date(rawDate);
+              const dateFormatted = !isNaN(dateObj.getTime())
+                ? `${dateObj.toLocaleDateString("en-US", { month: "long", day: "numeric" })},`
+                : "Today,";
+              const timePart = item.timestamp?.replace(/Today,?\s*/i, "").trim() || "12:30 PM";
+
+              const tokenNumber = 8811 - idx;
+              return {
+                id: item.id || `live-${idx}`,
+                mealType,
+                status: item.verified !== false ? "Approved" : "Not Approved",
+                dateFormatted: item.timestamp?.toLowerCase().includes("today") ? "Today," : dateFormatted,
+                timeFormatted: timePart,
+                rawDate,
+                messHall: item.messHall || "BH-01",
+                token: item.qrPayload ? `Token #${item.qrPayload.replace(/^#/, "")}` : `Token #${tokenNumber}`,
+              };
+            });
+            setLiveRecords(formatted);
+            return;
+          }
+        }
+        setLiveRecords([]);
+      } catch {
+        setLiveRecords([]);
+      }
+    };
+
+    void syncHistory();
+
+    const handleSync = () => {
+      void syncHistory();
+    };
+    window.addEventListener("studentsUpdated", handleSync);
+    void syncStudentAttendanceCacheFromDb();
+    window.addEventListener("mealAttendanceUpdated", handleSync);
+    window.addEventListener("storage", handleSync);
+    return () => {
+      active = false;
+      window.removeEventListener("studentsUpdated", handleSync);
+      window.removeEventListener("mealAttendanceUpdated", handleSync);
+      window.removeEventListener("storage", handleSync);
+    };
   }, []);
 
   // Combine live records at the top with reference historical records
   const allRecords = useMemo(() => {
+    if (isPortalCleared) return [];
     return [...liveRecords, ...REFERENCE_HISTORICAL_RECORDS];
-  }, [liveRecords]);
+  }, [liveRecords, isPortalCleared]);
 
   // Apply filters: Meal Type (Breakfast, Lunch, Snacks, Dinner) and optional Date
   const filteredRecords = useMemo(() => {

@@ -67,7 +67,7 @@ export function callNvidiaChatCompletion(
       {
         method: "POST",
         ca,
-        timeout: 18000,
+        timeout: 25000,
         headers: {
           Authorization: `Bearer ${apiKey}`,
           "Content-Type": "application/json",

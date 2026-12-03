@@ -1,14 +1,9 @@
-import fs from 'fs';
-import path from 'path';
-import mongoose from 'mongoose';
 import {
   IMealScheduleData,
   MealSchedule,
   TimingWindow,
 } from '../models/MealSchedule';
-
-const FALLBACK_DIR = path.resolve(__dirname, '../../data');
-const FALLBACK_FILE = path.join(FALLBACK_DIR, 'meal_schedules_fallback.json');
+import { ensureMongoConnected } from '../config/requireMongo';
 
 export class ScheduleServiceError extends Error {
   statusCode: number;
@@ -97,11 +92,10 @@ export const INITIAL_MEAL_SCHEDULES: IMealScheduleData[] = [
   },
 ];
 
-function isMongoConnected(): boolean {
-  return mongoose.connection.readyState === 1;
-}
-
-function sanitizeTimingWindow(raw: Partial<TimingWindow> | undefined, fallback: TimingWindow): TimingWindow {
+function sanitizeTimingWindow(
+  raw: Partial<TimingWindow> | undefined,
+  fallback: TimingWindow
+): TimingWindow {
   return {
     Breakfast: String(raw?.Breakfast || fallback.Breakfast).trim(),
     Lunch: String(raw?.Lunch || fallback.Lunch).trim(),
@@ -113,7 +107,9 @@ function sanitizeTimingWindow(raw: Partial<TimingWindow> | undefined, fallback: 
 function sanitizeSchedule(item: Partial<IMealScheduleData>): IMealScheduleData {
   const hallId = String(item.hallId || '').trim();
   const hallName = String(item.hallName || hallId).trim();
-  const blockName = String(item.blockName || hallId.split('-').slice(0, 2).join('-') || 'Campus Block').trim();
+  const blockName = String(
+    item.blockName || hallId.split('-').slice(0, 2).join('-') || 'Campus Block'
+  ).trim();
   return {
     hallId,
     hallName,
@@ -121,10 +117,15 @@ function sanitizeSchedule(item: Partial<IMealScheduleData>): IMealScheduleData {
     capacity: Number(item.capacity) > 0 ? Number(item.capacity) : 1200,
     status: item.status === 'Maintenance' ? 'Maintenance' : 'Active',
     workingDays: sanitizeTimingWindow(item.workingDays, DEFAULT_WORKING_DAYS),
-    sundaysHolidays: sanitizeTimingWindow(item.sundaysHolidays, DEFAULT_SUNDAYS_HOLIDAYS),
+    sundaysHolidays: sanitizeTimingWindow(
+      item.sundaysHolidays,
+      DEFAULT_SUNDAYS_HOLIDAYS
+    ),
     notes: item.notes ? String(item.notes).trim() : '',
     updatedBy: item.updatedBy ? String(item.updatedBy).trim() : 'Mess Admin',
-    updatedAt: item.updatedAt ? new Date(item.updatedAt).toISOString() : new Date().toISOString(),
+    updatedAt: item.updatedAt
+      ? new Date(item.updatedAt).toISOString()
+      : new Date().toISOString(),
   };
 }
 
@@ -133,37 +134,6 @@ function isLegacyExpandedSchedules(list: unknown[]): boolean {
     const id = String((s as { hallId?: string })?.hallId || '');
     return id === 'BH-10-M-2' || id === 'BH-01-M-1';
   });
-}
-
-function readFallbackStore(): IMealScheduleData[] {
-  try {
-    if (!fs.existsSync(FALLBACK_FILE)) {
-      const seeded = INITIAL_MEAL_SCHEDULES.map((s) => sanitizeSchedule(s));
-      writeFallbackStore(seeded);
-      return seeded;
-    }
-    const raw = fs.readFileSync(FALLBACK_FILE, 'utf-8');
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed) || parsed.length === 0 || isLegacyExpandedSchedules(parsed)) {
-      const seeded = INITIAL_MEAL_SCHEDULES.map((s) => sanitizeSchedule(s));
-      writeFallbackStore(seeded);
-      return seeded;
-    }
-    return parsed.map((s) => sanitizeSchedule(s));
-  } catch {
-    const seeded = INITIAL_MEAL_SCHEDULES.map((s) => sanitizeSchedule(s));
-    writeFallbackStore(seeded);
-    return seeded;
-  }
-}
-
-function writeFallbackStore(schedules: IMealScheduleData[]): void {
-  if (!fs.existsSync(FALLBACK_DIR)) {
-    fs.mkdirSync(FALLBACK_DIR, { recursive: true });
-  }
-  const tmpFile = `${FALLBACK_FILE}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(schedules, null, 2), 'utf-8');
-  fs.renameSync(tmpFile, FALLBACK_FILE);
 }
 
 async function ensureMongoSeeded(): Promise<void> {
@@ -181,24 +151,22 @@ async function ensureMongoSeeded(): Promise<void> {
 
 export async function listAllMealSchedules(): Promise<{
   schedules: IMealScheduleData[];
-  source: 'mongodb' | 'fallback';
+  source: 'mongodb';
 }> {
-  if (isMongoConnected()) {
-    await ensureMongoSeeded();
-    const docs = await MealSchedule.find({}).sort({ hallId: 1 }).lean();
-    return {
-      schedules: docs.map((d) => sanitizeSchedule(d as unknown as IMealScheduleData)),
-      source: 'mongodb',
-    };
-  }
-  const schedules = readFallbackStore().sort((a, b) => a.hallId.localeCompare(b.hallId));
-  return { schedules, source: 'fallback' };
+  await ensureMongoConnected('list meal schedules');
+  await ensureMongoSeeded();
+  const docs = await MealSchedule.find({}).sort({ hallId: 1 }).lean();
+  return {
+    schedules: docs.map((d) => sanitizeSchedule(d as unknown as IMealScheduleData)),
+    source: 'mongodb',
+  };
 }
 
 export async function upsertDiningHallSchedule(
   hallId: string,
   payload: Partial<IMealScheduleData>
-): Promise<{ schedule: IMealScheduleData; source: 'mongodb' | 'fallback' }> {
+): Promise<{ schedule: IMealScheduleData; source: 'mongodb' }> {
+  await ensureMongoConnected('update meal schedule');
   const cleanId = hallId.trim();
   if (!cleanId) {
     throw new ScheduleServiceError(400, 'hallId is required');
@@ -227,28 +195,21 @@ export async function upsertDiningHallSchedule(
     updatedAt: new Date().toISOString(),
   });
 
-  if (isMongoConnected()) {
-    const saved = await MealSchedule.findOneAndUpdate(
-      { hallId: merged.hallId },
-      { $set: merged },
-      { upsert: true, new: true, runValidators: true }
-    ).lean();
-    return {
-      schedule: sanitizeSchedule(saved as unknown as IMealScheduleData),
-      source: 'mongodb',
-    };
-  }
-
-  const next = existing
-    ? schedules.map((s) => (s.hallId === existing.hallId ? merged : s))
-    : [...schedules, merged].sort((a, b) => a.hallId.localeCompare(b.hallId));
-  writeFallbackStore(next);
-  return { schedule: merged, source: 'fallback' };
+  const saved = await MealSchedule.findOneAndUpdate(
+    { hallId: merged.hallId },
+    { $set: merged },
+    { upsert: true, new: true, runValidators: true }
+  ).lean();
+  return {
+    schedule: sanitizeSchedule(saved as unknown as IMealScheduleData),
+    source: 'mongodb',
+  };
 }
 
 export async function syncAllMealSchedules(
   rawSchedules: unknown
-): Promise<{ schedules: IMealScheduleData[]; source: 'mongodb' | 'fallback' }> {
+): Promise<{ schedules: IMealScheduleData[]; source: 'mongodb' }> {
+  await ensureMongoConnected('sync meal schedules');
   if (!Array.isArray(rawSchedules)) {
     throw new ScheduleServiceError(400, 'schedules must be an array');
   }
@@ -268,33 +229,24 @@ export async function syncAllMealSchedules(
     cleanList.push(clean);
   }
 
-  if (isMongoConnected()) {
-    await MealSchedule.deleteMany({});
-    if (cleanList.length > 0) {
-      await MealSchedule.insertMany(cleanList);
-    }
-    const docs = await MealSchedule.find({}).sort({ hallId: 1 }).lean();
-    return {
-      schedules: docs.map((d) => sanitizeSchedule(d as unknown as IMealScheduleData)),
-      source: 'mongodb',
-    };
+  await MealSchedule.deleteMany({});
+  if (cleanList.length > 0) {
+    await MealSchedule.insertMany(cleanList);
   }
-
-  const sorted = cleanList.sort((a, b) => a.hallId.localeCompare(b.hallId));
-  writeFallbackStore(sorted);
-  return { schedules: sorted, source: 'fallback' };
+  const docs = await MealSchedule.find({}).sort({ hallId: 1 }).lean();
+  return {
+    schedules: docs.map((d) => sanitizeSchedule(d as unknown as IMealScheduleData)),
+    source: 'mongodb',
+  };
 }
 
 export async function resetAllMealSchedules(): Promise<{
   schedules: IMealScheduleData[];
-  source: 'mongodb' | 'fallback';
+  source: 'mongodb';
 }> {
+  await ensureMongoConnected('reset meal schedules');
   const seeded = INITIAL_MEAL_SCHEDULES.map((s) => sanitizeSchedule(s));
-  if (isMongoConnected()) {
-    await MealSchedule.deleteMany({});
-    await MealSchedule.insertMany(seeded);
-    return { schedules: seeded, source: 'mongodb' };
-  }
-  writeFallbackStore(seeded);
-  return { schedules: seeded, source: 'fallback' };
+  await MealSchedule.deleteMany({});
+  await MealSchedule.insertMany(seeded);
+  return { schedules: seeded, source: 'mongodb' };
 }

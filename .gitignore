@@ -50,6 +50,14 @@ server/data/ml_history_fallback.json
 server/data/menus_fallback.json
 server/data/meal_schedules_fallback.json
 server/data/notifications_fallback.json
+server/data/dining_halls_fallback.json
+server/data/staff_fallback.json
+server/data/students_fallback.json
+server/data/calendar_fallback.json
+server/data/feedback_fallback.json
+server/data/waste_fallback.json
+server/data/attendance_fallback.json
+server/data/suggestions_fallback.json
 
 # Operating System files
 .DS_Store

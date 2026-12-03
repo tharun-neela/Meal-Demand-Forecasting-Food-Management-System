@@ -6,6 +6,7 @@ import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import styles from "./messAdmin.module.css";
 import PerformanceProfiler from "../../components/PerformanceProfiler";
+import { useRealtimeSync } from "@/lib/realtimeSync";
 
 interface NavItem {
   label: string;
@@ -273,10 +274,32 @@ export default function MessAdminLayout({
   // Notifications unread indicator state
   const [hasUnread, setHasUnread] = useState<boolean>(true);
 
-  useEffect(() => {
-    if (pathname === "/mess-admin/notifications") {
-      setHasUnread(false);
+  useRealtimeSync("*", (ev) => {
+    if (ev.domain === "notifications" || ev.domain === "feedbacks" || ev.domain === "suggestions") {
+      setHasUnread(true);
+      if (ev.domain === "notifications") {
+        window.dispatchEvent(new Event("notificationsUpdated"));
+      }
+    } else if (ev.domain === "menus") {
+      window.dispatchEvent(new Event("messMenusUpdated"));
+    } else if (ev.domain === "schedules") {
+      window.dispatchEvent(new Event("mealSchedulesUpdated"));
+    } else if (ev.domain === "diningHalls") {
+      window.dispatchEvent(new Event("diningHallsUpdated"));
+    } else if (ev.domain === "students") {
+      window.dispatchEvent(new Event("studentsUpdated"));
     }
+  });
+
+  useEffect(() => {
+    if (pathname !== "/mess-admin/notifications") return;
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) setHasUnread(false);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [pathname]);
 
   const pageHeading = PAGE_TITLES[pathname] || "Dashboard";
@@ -335,6 +358,18 @@ export default function MessAdminLayout({
     return () => window.removeEventListener("keydown", handleGlobalKeyDown);
   }, []);
 
+  // Idle pre-warm top admin portal routes so sidebar navigation is instant
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      for (const group of NAV_GROUPS) {
+        for (const item of group.items) {
+          if (item.href) router.prefetch(item.href);
+        }
+      }
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [router]);
+
   const handleLogout = useCallback(() => {
     sessionStorage.removeItem("lpu_mess_jwt");
     localStorage.removeItem("lpu_mess_jwt");
@@ -346,267 +381,267 @@ export default function MessAdminLayout({
   return (
     <PerformanceProfiler id="MessAdminLayout">
       <div className={styles.portalContainer}>
-      {/* Mobile Drawer Backdrop */}
-      {isMobileDrawerOpen && (
-        <div
-          className={styles.mobileBackdrop}
-          onClick={() => setIsMobileDrawerOpen(false)}
-          aria-hidden="true"
-        />
-      )}
+        {/* Mobile Drawer Backdrop */}
+        {isMobileDrawerOpen && (
+          <div
+            className={styles.mobileBackdrop}
+            onClick={() => setIsMobileDrawerOpen(false)}
+            aria-hidden="true"
+          />
+        )}
 
-      {/* Left Sidebar - Executive Dark Side Panel */}
-      <aside
-        className={`${styles.sidebar} ${isCollapsed ? styles.sidebarCollapsed : ""} ${isMobileDrawerOpen ? styles.mobileDrawerOpen : ""}`}
-        aria-label="Mess Administrator Navigation"
-      >
-        {/* Profile Header (Dr. Neeraj Kumar, Mess Administrator) */}
-        <div className={styles.profileHeader}>
-          <div className={styles.profileInfoGroup}>
-            <div className={styles.profileAvatarCircle} title="Dr. Neeraj Kumar">
-              NV
-            </div>
-            {(!isCollapsed || isMobileDrawerOpen) && (
-              <div className={styles.profileMetaText}>
-                <span className={styles.profileAdminName}>Dr. Neeraj Kumar</span>
-                <span className={styles.profileAdminRole}>Mess Administrator</span>
+        {/* Left Sidebar - Executive Dark Side Panel */}
+        <aside
+          className={`${styles.sidebar} ${isCollapsed ? styles.sidebarCollapsed : ""} ${isMobileDrawerOpen ? styles.mobileDrawerOpen : ""}`}
+          aria-label="Mess Administrator Navigation"
+        >
+          {/* Profile Header (Dr. Neeraj Kumar, Mess Administrator) */}
+          <div className={styles.profileHeader}>
+            <div className={styles.profileInfoGroup}>
+              <div className={styles.profileAvatarCircle} title="Dr. Neeraj Kumar">
+                NV
               </div>
-            )}
+              {(!isCollapsed || isMobileDrawerOpen) && (
+                <div className={styles.profileMetaText}>
+                  <span className={styles.profileAdminName}>Dr. Neeraj Kumar</span>
+                  <span className={styles.profileAdminRole}>Mess Administrator</span>
+                </div>
+              )}
+            </div>
+
+            {/* Desktop/Tablet Collapse Toggle */}
+            <button
+              onClick={() => setIsCollapsed(!isCollapsed)}
+              className={`${styles.toggleBtn} ${styles.desktopOnlyToggle}`}
+              id="collapse-admin-sidebar"
+              aria-label={isCollapsed ? "Expand Sidebar" : "Collapse Sidebar"}
+              title={isCollapsed ? "Expand Sidebar" : "Collapse Sidebar"}
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                {isCollapsed ? (
+                  <polyline points="9 18 15 12 9 6" />
+                ) : (
+                  <polyline points="15 18 9 12 15 6" />
+                )}
+              </svg>
+            </button>
+
+            {/* Mobile Drawer Close Button */}
+            <button
+              onClick={() => setIsMobileDrawerOpen(false)}
+              className={`${styles.toggleBtn} ${styles.mobileOnlyClose}`}
+              id="close-admin-mobile-drawer"
+              aria-label="Close menu drawer"
+              title="Close Menu"
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
           </div>
 
-          {/* Desktop/Tablet Collapse Toggle */}
-          <button
-            onClick={() => setIsCollapsed(!isCollapsed)}
-            className={`${styles.toggleBtn} ${styles.desktopOnlyToggle}`}
-            id="collapse-admin-sidebar"
-            aria-label={isCollapsed ? "Expand Sidebar" : "Collapse Sidebar"}
-            title={isCollapsed ? "Expand Sidebar" : "Collapse Sidebar"}
-          >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-              {isCollapsed ? (
-                <polyline points="9 18 15 12 9 6" />
-              ) : (
-                <polyline points="15 18 9 12 15 6" />
-              )}
-            </svg>
-          </button>
+          {/* Categorized Navigation List */}
+          <nav className={styles.navSection}>
+            {NAV_GROUPS.map((group, groupIdx) => (
+              <div key={group.id} className={styles.navGroupContainer}>
+                {groupIdx > 0 && <div className={styles.groupDivider} />}
 
-          {/* Mobile Drawer Close Button */}
-          <button
-            onClick={() => setIsMobileDrawerOpen(false)}
-            className={`${styles.toggleBtn} ${styles.mobileOnlyClose}`}
-            id="close-admin-mobile-drawer"
-            aria-label="Close menu drawer"
-            title="Close Menu"
-          >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
-          </button>
-        </div>
+                {(!isCollapsed || isMobileDrawerOpen) && (
+                  <div className={styles.sectionTitle}>{group.title}</div>
+                )}
 
-        {/* Categorized Navigation List */}
-        <nav className={styles.navSection}>
-          {NAV_GROUPS.map((group, groupIdx) => (
-            <div key={group.id} className={styles.navGroupContainer}>
-              {groupIdx > 0 && <div className={styles.groupDivider} />}
+                {group.items.map((item) => {
+                  const isActive = item.href ? pathname === item.href : false;
 
-              {(!isCollapsed || isMobileDrawerOpen) && (
-                <div className={styles.sectionTitle}>{group.title}</div>
-              )}
+                  if (item.action === "logout") {
+                    return (
+                      <button
+                        key={item.label}
+                        type="button"
+                        onClick={() => {
+                          setIsMobileDrawerOpen(false);
+                          handleLogout();
+                        }}
+                        className={`${styles.panelItem} ${styles.panelItemDanger}`}
+                        title={item.label}
+                      >
+                        <span className={styles.panelIcon}>{item.icon}</span>
+                        {(!isCollapsed || isMobileDrawerOpen) && (
+                          <span className={styles.panelLabel}>{item.label}</span>
+                        )}
+                      </button>
+                    );
+                  }
 
-              {group.items.map((item) => {
-                const isActive = item.href ? pathname === item.href : false;
-
-                if (item.action === "logout") {
                   return (
-                    <button
+                    <Link
                       key={item.label}
-                      type="button"
-                      onClick={() => {
-                        setIsMobileDrawerOpen(false);
-                        handleLogout();
-                      }}
-                      className={`${styles.panelItem} ${styles.panelItemDanger}`}
+                      href={item.href || "#"}
+                      prefetch={true}
+                      onClick={() => setIsMobileDrawerOpen(false)}
+                      className={`${styles.panelItem} ${isActive ? styles.panelItemActive : ""}`}
                       title={item.label}
                     >
                       <span className={styles.panelIcon}>{item.icon}</span>
                       {(!isCollapsed || isMobileDrawerOpen) && (
                         <span className={styles.panelLabel}>{item.label}</span>
                       )}
-                    </button>
+                      {item.badge !== undefined && (
+                        <span className={styles.navBlueBadge}>{item.badge}</span>
+                      )}
+                    </Link>
                   );
-                }
+                })}
+              </div>
+            ))}
+          </nav>
+        </aside>
 
-                return (
-                  <Link
-                    key={item.label}
-                    href={item.href || "#"}
-                    prefetch={true}
-                    onClick={() => setIsMobileDrawerOpen(false)}
-                    className={`${styles.panelItem} ${isActive ? styles.panelItemActive : ""}`}
-                    title={item.label}
-                  >
-                    <span className={styles.panelIcon}>{item.icon}</span>
-                    {(!isCollapsed || isMobileDrawerOpen) && (
-                      <span className={styles.panelLabel}>{item.label}</span>
-                    )}
-                    {item.badge !== undefined && (
-                      <span className={styles.navBlueBadge}>{item.badge}</span>
-                    )}
-                  </Link>
-                );
-              })}
-            </div>
-          ))}
-        </nav>
-      </aside>
-
-      {/* Main Content Area */}
-      <main className={styles.contentArea}>
-        {/* Top Navigation Bar */}
-        <header className={styles.topNavbar}>
-          {/* Left: Active Page Heading */}
-          <div className={styles.topNavLeft}>
-            <h1 className={styles.topNavPageTitle}>{pageHeading}</h1>
-          </div>
-
-          {/* Right: Search, Sun Theme Toggle, Notification Bell, Divider, University Info & Logo */}
-          <div className={styles.topNavRight}>
-            {/* Search Input Bar */}
-            <div className={styles.searchBarWrapper}>
-              <span className={styles.searchIcon} aria-hidden="true">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                  <circle cx="11" cy="11" r="8" />
-                  <line x1="21" y1="21" x2="16.65" y2="16.65" />
-                </svg>
-              </span>
-              <input
-                ref={searchInputRef}
-                type="text"
-                placeholder="Search..."
-                value={searchQuery}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  setIsSearchOpen(true);
-                  setHighlightedIndex(-1);
-                }}
-                onKeyDown={handleSearchKeyDown}
-                onFocus={() => {
-                  if (searchQuery.trim().length > 0) setIsSearchOpen(true);
-                }}
-                className={styles.searchInput}
-                aria-label="Search"
-                id="admin-top-search-input"
-              />
-              <span className={styles.searchShortcutPill}>Ctrl K</span>
-
-              {/* Quick Search Dropdown Filter Results */}
-              {isSearchOpen && searchQuery.trim().length > 0 && (
-                <>
-                  <div
-                    className={styles.dropdownBackdrop}
-                    onClick={() => setIsSearchOpen(false)}
-                    aria-hidden="true"
-                  />
-                  <div className={styles.searchResultsDropdown}>
-                    {filteredSearchItems.length > 0 ? (
-                      filteredSearchItems.map((item, idx) => (
-                        <Link
-                          key={item.href}
-                          href={item.href}
-                          onClick={(e) => {
-                            e.preventDefault();
-                            onSelectSearchItem(item);
-                          }}
-                          onMouseEnter={() => setHighlightedIndex(idx)}
-                          className={`${styles.searchResultItem} ${highlightedIndex === idx ? styles.searchResultItemActive : ""}`}
-                        >
-                          <span className={styles.searchResultIcon}>
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                              <polyline points="9 18 15 12 9 6" />
-                            </svg>
-                          </span>
-                          <div style={{ minWidth: 0, flex: 1 }}>
-                            <div className={styles.searchResultTitle}>{item.title}</div>
-                            <div className={styles.searchResultCategory}>{item.category}</div>
-                          </div>
-                        </Link>
-                      ))
-                    ) : (
-                      <div className={styles.noSearchResults}>
-                        No matches found for &ldquo;{searchQuery}&rdquo;
-                      </div>
-                    )}
-                  </div>
-                </>
-              )}
+        {/* Main Content Area */}
+        <main className={styles.contentArea}>
+          {/* Top Navigation Bar */}
+          <header className={styles.topNavbar}>
+            {/* Left: Active Page Heading */}
+            <div className={styles.topNavLeft}>
+              <h1 className={styles.topNavPageTitle}>{pageHeading}</h1>
             </div>
 
-            {/* Sun / Theme Toggle Button */}
-            <button
-              type="button"
-              className={styles.topNavIconButton}
-              aria-label="Toggle display theme"
-              title="Light theme active"
-            >
-              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="12" cy="12" r="4" />
-                <path d="M12 2v2" />
-                <path d="M12 20v2" />
-                <path d="m4.93 4.93 1.41 1.41" />
-                <path d="m17.66 17.66 1.41 1.41" />
-                <path d="M2 12h2" />
-                <path d="M20 12h2" />
-                <path d="m6.34 17.66-1.41 1.41" />
-                <path d="m19.07 4.93-1.41 1.41" />
-              </svg>
-            </button>
+            {/* Right: Search, Sun Theme Toggle, Notification Bell, Divider, University Info & Logo */}
+            <div className={styles.topNavRight}>
+              {/* Search Input Bar */}
+              <div className={styles.searchBarWrapper}>
+                <span className={styles.searchIcon} aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="11" cy="11" r="8" />
+                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                  </svg>
+                </span>
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  placeholder="Search..."
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setIsSearchOpen(true);
+                    setHighlightedIndex(-1);
+                  }}
+                  onKeyDown={handleSearchKeyDown}
+                  onFocus={() => {
+                    if (searchQuery.trim().length > 0) setIsSearchOpen(true);
+                  }}
+                  className={styles.searchInput}
+                  aria-label="Search"
+                  id="admin-top-search-input"
+                />
+                <span className={styles.searchShortcutPill}>Ctrl K</span>
 
-            {/* Notification Bell Link with Orange Unread Dot */}
-            <div className={styles.navActionGroup}>
-              <Link
-                href="/mess-admin/notifications"
+                {/* Quick Search Dropdown Filter Results */}
+                {isSearchOpen && searchQuery.trim().length > 0 && (
+                  <>
+                    <div
+                      className={styles.dropdownBackdrop}
+                      onClick={() => setIsSearchOpen(false)}
+                      aria-hidden="true"
+                    />
+                    <div className={styles.searchResultsDropdown}>
+                      {filteredSearchItems.length > 0 ? (
+                        filteredSearchItems.map((item, idx) => (
+                          <Link
+                            key={item.href}
+                            href={item.href}
+                            onClick={(e) => {
+                              e.preventDefault();
+                              onSelectSearchItem(item);
+                            }}
+                            onMouseEnter={() => setHighlightedIndex(idx)}
+                            className={`${styles.searchResultItem} ${highlightedIndex === idx ? styles.searchResultItemActive : ""}`}
+                          >
+                            <span className={styles.searchResultIcon}>
+                              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <polyline points="9 18 15 12 9 6" />
+                              </svg>
+                            </span>
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <div className={styles.searchResultTitle}>{item.title}</div>
+                              <div className={styles.searchResultCategory}>{item.category}</div>
+                            </div>
+                          </Link>
+                        ))
+                      ) : (
+                        <div className={styles.noSearchResults}>
+                          No matches found for &ldquo;{searchQuery}&rdquo;
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {/* Sun / Theme Toggle Button */}
+              <button
+                type="button"
                 className={styles.topNavIconButton}
-                aria-label="Notifications"
-                title="Notifications"
+                aria-label="Toggle display theme"
+                title="Light theme active"
               >
                 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
-                  <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+                  <circle cx="12" cy="12" r="4" />
+                  <path d="M12 2v2" />
+                  <path d="M12 20v2" />
+                  <path d="m4.93 4.93 1.41 1.41" />
+                  <path d="m17.66 17.66 1.41 1.41" />
+                  <path d="M2 12h2" />
+                  <path d="M20 12h2" />
+                  <path d="m6.34 17.66-1.41 1.41" />
+                  <path d="m19.07 4.93-1.41 1.41" />
                 </svg>
-                {hasUnread && <span className={styles.notificationDot} />}
-              </Link>
-            </div>
+              </button>
 
-            {/* Vertical Divider */}
-            <div className={styles.topNavDivider} aria-hidden="true" />
-
-            {/* University & Portal Name with Round LPU Logo */}
-            <div className={styles.topNavInstitution}>
-              <div className={styles.institutionInfoText}>
-                <span className={styles.institutionUniversityName}>Lovely Professional University</span>
-                <span className={styles.institutionPortalRole}>Mess Admin</span>
+              {/* Notification Bell Link with Orange Unread Dot */}
+              <div className={styles.navActionGroup}>
+                <Link
+                  href="/mess-admin/notifications"
+                  className={styles.topNavIconButton}
+                  aria-label="Notifications"
+                  title="Notifications"
+                >
+                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+                    <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+                  </svg>
+                  {hasUnread && <span className={styles.notificationDot} />}
+                </Link>
               </div>
-              <Image
-                src="/lpu-round-logo.png"
-                alt="Lovely Professional University Crest"
-                width={36}
-                height={36}
-                priority
-                className={styles.topNavRoundLogo}
-              />
-            </div>
-          </div>
-        </header>
 
-        {/* Page Content */}
-        <div style={{ flex: 1, width: "100%", minWidth: 0 }}>
-          {children}
-        </div>
-      </main>
-    </div>
+              {/* Vertical Divider */}
+              <div className={styles.topNavDivider} aria-hidden="true" />
+
+              {/* University & Portal Name with Round LPU Logo */}
+              <div className={styles.topNavInstitution}>
+                <div className={styles.institutionInfoText}>
+                  <span className={styles.institutionUniversityName}>Lovely Professional University</span>
+                  <span className={styles.institutionPortalRole}>Mess Admin</span>
+                </div>
+                <Image
+                  src="/lpu-round-logo.png"
+                  alt="Lovely Professional University Crest"
+                  width={36}
+                  height={36}
+                  priority
+                  className={styles.topNavRoundLogo}
+                />
+              </div>
+            </div>
+          </header>
+
+          {/* Page Content */}
+          <div style={{ flex: 1, width: "100%", minWidth: 0 }}>
+            {children}
+          </div>
+        </main>
+      </div>
     </PerformanceProfiler>
   );
 }

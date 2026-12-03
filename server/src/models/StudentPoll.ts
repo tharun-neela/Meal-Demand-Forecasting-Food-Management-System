@@ -29,6 +29,9 @@ StudentPollSchema.index(
   { studentId: 1, hallId: 1, targetDate: 1, mealType: 1 },
   { unique: true }
 );
+StudentPollSchema.index({ hallId: 1, targetDate: 1, mealType: 1, choice: 1 });
 
-export const StudentPoll = mongoose.model<IStudentPoll>('StudentPoll', StudentPollSchema);
+export const StudentPoll =
+  mongoose.models.StudentPoll ||
+  mongoose.model<IStudentPoll>('StudentPoll', StudentPollSchema);
 export default StudentPoll;

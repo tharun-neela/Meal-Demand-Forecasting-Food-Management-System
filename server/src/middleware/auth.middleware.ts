@@ -1,6 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { UserRole } from '../data/mockUsers';
+import { isStaffTokenValidSync } from '../services/staffStore';
+import { isStudentTokenValidSync } from '../services/studentStore';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'lpu_mess_super_secret_jwt_key_2026_secure';
 
@@ -8,7 +10,9 @@ export interface AuthenticatedUser {
   userId: string;
   name: string;
   role: UserRole;
-  permissions: string[];
+  diningHallId?: string;
+  diningHallName?: string;
+  permissions?: string[];
 }
 
 export interface AuthRequest extends Request {
@@ -33,9 +37,18 @@ export const authenticateJWT = (
 
   try {
     const decoded = jwt.verify(token, JWT_SECRET) as AuthenticatedUser;
+    if (
+      !isStaffTokenValidSync(decoded.userId, decoded.role) ||
+      !isStudentTokenValidSync(decoded.userId, decoded.role)
+    ) {
+      return res.status(401).json({
+        success: false,
+        message: 'Session invalidated: account credentials were removed or ID was changed.',
+      });
+    }
     req.user = decoded;
     next();
-  } catch (err) {
+  } catch {
     return res.status(401).json({
       success: false,
       message: 'Access Denied: Invalid or expired JWT token.',

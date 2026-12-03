@@ -300,3 +300,45 @@ export const INITIAL_CALENDAR_ENTRIES: CalendarEntry[] = [
     description: "Annual stock closing and sustainability metrics sign-off.",
   },
 ];
+
+function getCalendarApiBase(): string {
+  if (typeof process !== "undefined" && process.env.NEXT_PUBLIC_API_URL) {
+    return process.env.NEXT_PUBLIC_API_URL.replace(/\/$/, "");
+  }
+  return "http://localhost:5000/api";
+}
+
+export async function fetchCalendarEventsFromDb(): Promise<CalendarEntry[]> {
+  const res = await fetch(`${getCalendarApiBase()}/calendar`, { cache: "no-store" });
+  const json = await res.json();
+  if (!res.ok || !json?.success) {
+    throw new Error(json?.message || "Failed to fetch calendar events from MongoDB");
+  }
+  return Array.isArray(json.data) ? (json.data as CalendarEntry[]) : [];
+}
+
+export async function saveCalendarEventToDb(
+  entry: Partial<CalendarEntry>
+): Promise<CalendarEntry> {
+  const res = await fetch(`${getCalendarApiBase()}/calendar`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(entry),
+  });
+  const json = await res.json();
+  if (!res.ok || !json?.success || !json?.data) {
+    throw new Error(json?.message || "Failed to save calendar event to MongoDB");
+  }
+  return json.data as CalendarEntry;
+}
+
+export async function deleteCalendarEventFromDb(id: string): Promise<void> {
+  const res = await fetch(
+    `${getCalendarApiBase()}/calendar/${encodeURIComponent(id)}`,
+    { method: "DELETE" }
+  );
+  const json = await res.json();
+  if (!res.ok || !json?.success) {
+    throw new Error(json?.message || "Failed to delete calendar event from MongoDB");
+  }
+}

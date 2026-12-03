@@ -165,9 +165,18 @@
   gap: 0.3rem;
 }
 
-.voteBtn:hover {
+.voteBtn:hover:not(:disabled) {
   border-color: #94a3b8;
   color: #0f172a;
+}
+
+.voteBtn:disabled {
+  cursor: not-allowed;
+}
+
+.voteBtnLockedDim {
+  opacity: 0.45;
+  background-color: #f8fafc;
 }
 
 .voteBtnYesActive {

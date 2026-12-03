@@ -6,6 +6,8 @@ import {
   NotificationServiceError,
   removeNotification,
 } from '../services/notificationStore';
+import { areStudentsClearedSync } from '../services/studentStore';
+import { realtimeBus } from '../services/realtimeBus';
 
 export const getNotifications = async (req: Request, res: Response): Promise<void> => {
   try {
@@ -14,6 +16,11 @@ export const getNotifications = async (req: Request, res: Response): Promise<voi
       hallId?: string;
       userId?: string;
     };
+
+    if (role === 'Student' && areStudentsClearedSync()) {
+      res.status(200).json({ success: true, source: 'cleared', count: 0, data: [] });
+      return;
+    }
 
     const { data, source } = await listNotifications({ role, hallId, userId });
     res.status(200).json({ success: true, source, count: data.length, data });
@@ -28,6 +35,7 @@ export const getNotifications = async (req: Request, res: Response): Promise<voi
 export const createNotification = async (req: Request, res: Response): Promise<void> => {
   try {
     const { data, source } = await addNotification(req.body);
+    realtimeBus.broadcast('notifications', 'created');
     res.status(201).json({
       success: true,
       source,
@@ -54,6 +62,7 @@ export const markNotificationRead = async (req: Request, res: Response): Promise
       res.status(404).json({ success: false, message: 'Notification not found' });
       return;
     }
+    realtimeBus.broadcast('notifications', 'updated', { id });
     res.status(200).json({ success: true, data: updated });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Failed to mark read';
@@ -69,6 +78,7 @@ export const deleteNotification = async (req: Request, res: Response): Promise<v
       res.status(404).json({ success: false, message: 'Notification not found' });
       return;
     }
+    realtimeBus.broadcast('notifications', 'deleted', { id });
     res.status(200).json({ success: true, message: 'Notification deleted successfully' });
   } catch (error: unknown) {
     const message =

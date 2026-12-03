@@ -149,6 +149,16 @@ function DiningHallCardComponent({
                 {hall.staff} members
               </span>
             </div>
+
+            {hall.managers && hall.managers.length > 0 && (
+              <div className={styles.managersCardRow}>
+                {hall.managers.map((mgr) => (
+                  <span key={mgr.uid} className={styles.managerChip} title={`${mgr.name} • ${mgr.phone}`}>
+                    {mgr.name} ({mgr.uid})
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* QR Code Container on Card */}

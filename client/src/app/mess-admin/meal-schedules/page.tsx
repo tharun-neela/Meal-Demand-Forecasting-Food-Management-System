@@ -5,10 +5,12 @@ import styles from "./mealSchedules.module.css";
 import {
   DEFAULT_SUNDAY_TIMINGS,
   DEFAULT_WORKING_TIMINGS,
+  EMPTY_TIMINGS,
   fetchAllSchedulesApi,
   format24hRangeToDisplay,
   MealScheduleItem,
   parseRangeTo24h,
+  readCachedSchedules,
   saveSingleHallScheduleApi,
   syncAllSchedulesApi,
   TimingWindow,
@@ -60,6 +62,14 @@ function normalizeKey(value: string): string {
   return value.toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
 
+function getCleanHallCodeBadge(hallId: string, hallName: string): string | null {
+  const trimmed = hallId.trim();
+  if (!trimmed || /^dh-\d+$/i.test(trimmed)) return null;
+  const upper = trimmed.toUpperCase();
+  if (normalizeKey(upper) === normalizeKey(hallName)) return null;
+  return upper;
+}
+
 export default function MealSchedulesPage() {
   const [schedules, setSchedules] = useState<MealScheduleItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -106,17 +116,26 @@ export default function MealSchedulesPage() {
         );
       });
 
+      const isConfigured = Boolean(
+        existing &&
+        existing.isConfigured !== false &&
+        existing.workingDays?.Breakfast &&
+        existing.workingDays?.Lunch
+      );
+
       return {
         hallId: dh.id,
         hallName: dh.name,
-        blockName: dh.id.toUpperCase(),
+        blockName: getCleanHallCodeBadge(dh.id, dh.name) || dh.name,
         capacity: dh.capacity || existing?.capacity || 1200,
         status:
           dh.status === "Inactive"
             ? ("Maintenance" as const)
             : existing?.status || ("Active" as const),
-        workingDays: existing?.workingDays || { ...DEFAULT_WORKING_TIMINGS },
-        sundaysHolidays: existing?.sundaysHolidays || { ...DEFAULT_SUNDAY_TIMINGS },
+        isConfigured,
+        workingDays: isConfigured && existing ? existing.workingDays : { ...EMPTY_TIMINGS },
+        sundaysHolidays:
+          isConfigured && existing ? existing.sundaysHolidays : { ...EMPTY_TIMINGS },
         notes: existing?.notes || "",
         updatedBy: existing?.updatedBy,
         updatedAt: existing?.updatedAt,
@@ -125,12 +144,13 @@ export default function MealSchedulesPage() {
   }, []);
 
   const loadSchedules = useCallback(async () => {
+    await Promise.resolve();
     setLoading(true);
     try {
       const res = await fetchAllSchedulesApi();
       setSchedules(alignSchedulesWithDiningHalls(res.schedules));
     } catch {
-      setSchedules(alignSchedulesWithDiningHalls([]));
+      setSchedules(alignSchedulesWithDiningHalls(readCachedSchedules()));
       showToast("Loaded dining hall schedules from local directory.", true);
     } finally {
       setLoading(false);
@@ -138,13 +158,20 @@ export default function MealSchedulesPage() {
   }, [alignSchedulesWithDiningHalls, showToast]);
 
   useEffect(() => {
-    void loadSchedules();
+    let active = true;
+    const init = async () => {
+      await Promise.resolve();
+      if (active) await loadSchedules();
+    };
+    void init();
+
     const onHallsUpdated = () => {
       setSchedules((prev) => alignSchedulesWithDiningHalls(prev));
     };
     window.addEventListener("diningHallsUpdated", onHallsUpdated);
     window.addEventListener("storage", onHallsUpdated);
     return () => {
+      active = false;
       window.removeEventListener("diningHallsUpdated", onHallsUpdated);
       window.removeEventListener("storage", onHallsUpdated);
     };
@@ -154,8 +181,9 @@ export default function MealSchedulesPage() {
     setEditingHall(hall);
     setEditStatus(hall.status);
     setEditNotes(hall.notes || "");
-    setWorkingPickers(windowToPickers(hall.workingDays));
-    setSundayPickers(windowToPickers(hall.sundaysHolidays));
+    const configured = Boolean(hall.isConfigured && hall.workingDays?.Breakfast);
+    setWorkingPickers(windowToPickers(configured ? hall.workingDays : EMPTY_TIMINGS));
+    setSundayPickers(windowToPickers(configured ? hall.sundaysHolidays : EMPTY_TIMINGS));
     setApplyToAllHalls(false);
     setModalError("");
   };
@@ -184,6 +212,7 @@ export default function MealSchedulesPage() {
       if (applyToAllHalls) {
         const updatedAll = schedules.map((s) => ({
           ...s,
+          isConfigured: true,
           workingDays: { ...updatedWorking },
           sundaysHolidays: { ...updatedSunday },
           status: s.hallId === editingHall.hallId ? editStatus : s.status,
@@ -197,6 +226,7 @@ export default function MealSchedulesPage() {
       } else {
         const updatedSingle: MealScheduleItem = {
           ...editingHall,
+          isConfigured: true,
           status: editStatus,
           notes: editNotes.trim(),
           workingDays: updatedWorking,
@@ -207,7 +237,9 @@ export default function MealSchedulesPage() {
         const res = await saveSingleHallScheduleApi(editingHall.hallId, updatedSingle);
         setSchedules((prev) =>
           prev.map((s) =>
-            s.hallId === res.schedule.hallId ? res.schedule : s
+            s.hallId === res.schedule.hallId
+              ? { ...res.schedule, isConfigured: true }
+              : s
           )
         );
         showToast(`Saved updated meal timings for ${res.schedule.hallName}.`);
@@ -232,88 +264,106 @@ export default function MealSchedulesPage() {
         </div>
       ) : (
         <div className={styles.hallsGrid}>
-          {schedules.map((hall) => (
-            <article key={hall.hallId} className={styles.hallCard}>
-              <div className={styles.hallCardHeader}>
-                <div>
-                  <div className={styles.hallTitleRow}>
-                    <h3 className={styles.hallName}>{hall.hallName}</h3>
-                    <span className={styles.hallIdBadge}>{hall.hallId.toUpperCase()}</span>
-                    <span
-                      className={
-                        hall.status === "Active"
-                          ? styles.statusActive
-                          : styles.statusMaintenance
-                      }
-                    >
-                      {hall.status}
-                    </span>
-                  </div>
-                  <p className={styles.hallMetaText}>
-                    Capacity {hall.capacity.toLocaleString()} seats
-                  </p>
-                </div>
+          {schedules.map((hall) => {
+            const cleanBadge = getCleanHallCodeBadge(hall.hallId, hall.hallName);
+            const isConfigured = Boolean(hall.isConfigured && hall.workingDays?.Breakfast);
 
-                <button
-                  type="button"
-                  className={styles.editTimingsBtn}
-                  onClick={() => openEditModal(hall)}
-                >
-                  ✎ Change Timings
-                </button>
-              </div>
-
-              <div className={styles.schedulesTwoCol}>
-                <div className={styles.scheduleBox}>
-                  <div className={styles.scheduleBoxTitle}>
-                    <span>Working Days</span>
-                    <span style={{ color: "#64748b", fontWeight: 600 }}>Mon – Sat</span>
-                  </div>
-                  {MEAL_ORDER.map((meal) => (
-                    <div key={`wk-${meal.key}`} className={styles.mealRow}>
-                      <span className={styles.mealLabelGroup}>
-                        <span
-                          className={styles.mealDot}
-                          style={{ backgroundColor: meal.dotColor }}
-                        />
-                        {meal.label}
+            return (
+              <article key={hall.hallId} className={styles.hallCard}>
+                <div className={styles.hallCardHeader}>
+                  <div>
+                    <div className={styles.hallTitleRow}>
+                      <h3 className={styles.hallName}>{hall.hallName}</h3>
+                      {cleanBadge && (
+                        <span className={styles.hallIdBadge}>{cleanBadge}</span>
+                      )}
+                      <span
+                        className={
+                          hall.status === "Active"
+                            ? styles.statusActive
+                            : styles.statusMaintenance
+                        }
+                      >
+                        {hall.status}
                       </span>
-                      <span className={styles.mealTimePill}>
-                        {hall.workingDays[meal.key]}
-                      </span>
+                      {!isConfigured && (
+                        <span className={styles.statusUnconfigured}>
+                          Timings Not Set
+                        </span>
+                      )}
                     </div>
-                  ))}
-                </div>
-
-                <div className={styles.scheduleBox}>
-                  <div className={styles.scheduleBoxTitle}>
-                    <span>Sundays & Holidays</span>
-                    <span style={{ color: "#f36f21", fontWeight: 650 }}>Weekend</span>
+                    <p className={styles.hallMetaText}>
+                      Capacity {hall.capacity.toLocaleString()} seats
+                    </p>
                   </div>
-                  {MEAL_ORDER.map((meal) => (
-                    <div key={`sun-${meal.key}`} className={styles.mealRow}>
-                      <span className={styles.mealLabelGroup}>
-                        <span
-                          className={styles.mealDot}
-                          style={{ backgroundColor: meal.dotColor }}
-                        />
-                        {meal.label}
-                      </span>
-                      <span className={styles.mealTimePill}>
-                        {hall.sundaysHolidays[meal.key]}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
 
-              {hall.notes && (
-                <div className={styles.hallNotesFooter}>
-                  <span>Note: {hall.notes}</span>
+                  <button
+                    type="button"
+                    className={styles.editTimingsBtn}
+                    onClick={() => openEditModal(hall)}
+                  >
+                    {isConfigured ? "✎ Change Timings" : "+ Set Timings"}
+                  </button>
                 </div>
-              )}
-            </article>
-          ))}
+
+                <div className={styles.schedulesTwoCol}>
+                  <div className={styles.scheduleBox}>
+                    <div className={styles.scheduleBoxTitle}>
+                      <span>Working Days</span>
+                      <span style={{ color: "#64748b", fontWeight: 600 }}>Mon – Sat</span>
+                    </div>
+                    {MEAL_ORDER.map((meal) => {
+                      const val = hall.workingDays[meal.key];
+                      return (
+                        <div key={`wk-${meal.key}`} className={styles.mealRow}>
+                          <span className={styles.mealLabelGroup}>
+                            <span
+                              className={styles.mealDot}
+                              style={{ backgroundColor: meal.dotColor }}
+                            />
+                            {meal.label}
+                          </span>
+                          <span className={val ? styles.mealTimePill : styles.mealTimeUnset}>
+                            {val || "Not set"}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className={styles.scheduleBox}>
+                    <div className={styles.scheduleBoxTitle}>
+                      <span>Sundays &amp; Holidays</span>
+                      <span style={{ color: "#f36f21", fontWeight: 650 }}>Weekend</span>
+                    </div>
+                    {MEAL_ORDER.map((meal) => {
+                      const val = hall.sundaysHolidays[meal.key];
+                      return (
+                        <div key={`sun-${meal.key}`} className={styles.mealRow}>
+                          <span className={styles.mealLabelGroup}>
+                            <span
+                              className={styles.mealDot}
+                              style={{ backgroundColor: meal.dotColor }}
+                            />
+                            {meal.label}
+                          </span>
+                          <span className={val ? styles.mealTimePill : styles.mealTimeUnset}>
+                            {val || "Not set"}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {hall.notes && (
+                  <div className={styles.hallNotesFooter}>
+                    <span>Note: {hall.notes}</span>
+                  </div>
+                )}
+              </article>
+            );
+          })}
         </div>
       )}
 
@@ -342,6 +392,16 @@ export default function MealSchedulesPage() {
                   <div className={styles.modalSchedulePanel}>
                     <div className={styles.panelHeaderRow}>
                       <h4 className={styles.panelHeading}>Working Days (Mon – Sat)</h4>
+                      <button
+                        type="button"
+                        className={styles.miniLinkBtn}
+                        onClick={() => {
+                          setWorkingPickers(windowToPickers(DEFAULT_WORKING_TIMINGS));
+                          setSundayPickers(windowToPickers(DEFAULT_SUNDAY_TIMINGS));
+                        }}
+                      >
+                        Load Standard Template
+                      </button>
                     </div>
                     {MEAL_ORDER.map((meal) => (
                       <div key={`edit-wk-${meal.key}`} className={styles.timePickerRow}>

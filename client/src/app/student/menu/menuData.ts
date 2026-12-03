@@ -1138,13 +1138,11 @@ export interface EffectiveDateMenuInfo extends CalculatedDateInfo {
   hasConfiguredMenu: boolean;
 }
 
-let lastMenuFetchTimestamp = 0;
+let hasTriggeredInitialMenuSync = false;
 
 function triggerBackgroundMenuSyncIfNeeded(): void {
-  if (typeof window === "undefined") return;
-  const now = Date.now();
-  if (now - lastMenuFetchTimestamp < 15000) return;
-  lastMenuFetchTimestamp = now;
+  if (typeof window === "undefined" || hasTriggeredInitialMenuSync) return;
+  hasTriggeredInitialMenuSync = true;
   setTimeout(() => {
     void fetchAndSyncMenusFromServer();
     void fetchAndSyncSchedulesFromServer();

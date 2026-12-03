@@ -9,6 +9,11 @@ import {
   saveStoredNotifications,
 } from "./notificationData";
 import {
+  clearAllStudentPortalLocalData,
+  isStudentsCleared,
+} from "../../mess-admin/students/studentsData";
+import { getApiBaseUrl } from "../menu/menuSyncHelper";
+import {
   fetchNotificationsForRole,
   markCampusNotificationRead,
   mergeStudentFeedWithLocal,
@@ -59,6 +64,23 @@ export default function NotificationsPage() {
         // ignore storage errors
       }
 
+      if (isStudentsCleared()) {
+        setNotifications([]);
+        return;
+      }
+
+      try {
+        const studentRes = await fetch(`${getApiBaseUrl()}/students`, { cache: "no-store" });
+        const studentJson = await studentRes.json().catch(() => ({}));
+        if (studentRes.ok && studentJson?.cleared) {
+          clearAllStudentPortalLocalData();
+          if (active) setNotifications([]);
+          return;
+        }
+      } catch {
+        // ignore network errors
+      }
+
       const local = getStoredNotifications();
       const apiItems = await fetchNotificationsForRole({
         role: "Student",
@@ -77,10 +99,12 @@ export default function NotificationsPage() {
     };
 
     window.addEventListener("notificationsUpdated", handleSync);
+    window.addEventListener("studentsUpdated", handleSync);
     window.addEventListener("storage", handleSync);
     return () => {
       active = false;
       window.removeEventListener("notificationsUpdated", handleSync);
+      window.removeEventListener("studentsUpdated", handleSync);
       window.removeEventListener("storage", handleSync);
     };
   }, []);

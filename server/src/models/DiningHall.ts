@@ -1,5 +1,12 @@
 import mongoose, { Document, Schema } from 'mongoose';
 
+export interface IDiningHallManager {
+  uid: string;
+  name: string;
+  phone: string;
+  salary: number;
+}
+
 export interface IDiningHall extends Document {
   hallId: string;
   name: string;
@@ -9,9 +16,20 @@ export interface IDiningHall extends Document {
   staff: number;
   qrCode?: string;
   qrSecretPayload?: string;
+  managers?: IDiningHallManager[];
   createdAt: Date;
   updatedAt: Date;
 }
+
+const DiningHallManagerSchema = new Schema<IDiningHallManager>(
+  {
+    uid: { type: String, required: true, trim: true },
+    name: { type: String, required: true, trim: true },
+    phone: { type: String, required: true, trim: true },
+    salary: { type: Number, required: true, default: 50000 },
+  },
+  { _id: false }
+);
 
 const DiningHallSchema = new Schema<IDiningHall>(
   {
@@ -23,8 +41,10 @@ const DiningHallSchema = new Schema<IDiningHall>(
     staff: { type: Number, required: true, default: 10 },
     qrCode: { type: String },
     qrSecretPayload: { type: String },
+    managers: { type: [DiningHallManagerSchema], default: [] },
   },
   { timestamps: true }
 );
 
-export const DiningHall = mongoose.model<IDiningHall>('DiningHall', DiningHallSchema);
+export const DiningHall =
+  mongoose.models.DiningHall || mongoose.model<IDiningHall>('DiningHall', DiningHallSchema);

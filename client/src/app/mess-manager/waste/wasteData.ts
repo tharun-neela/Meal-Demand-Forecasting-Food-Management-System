@@ -199,3 +199,74 @@ export function saveStoredAiBoardSummary(summary: AiBoardSummary | null): void {
     console.error("Failed to save AI board summary:", err);
   }
 }
+
+function getWasteApiBase(): string {
+  if (typeof process !== "undefined" && process.env.NEXT_PUBLIC_API_URL) {
+    return process.env.NEXT_PUBLIC_API_URL.replace(/\/$/, "");
+  }
+  return "http://localhost:5000/api";
+}
+
+export async function fetchWasteLogsFromDb(hallId?: string): Promise<FoodWasteLog[]> {
+  const qs = hallId ? `?hallId=${encodeURIComponent(hallId)}` : "";
+  const res = await fetch(`${getWasteApiBase()}/waste${qs}`, { cache: "no-store" });
+  const json = await res.json();
+  if (!res.ok || !json?.success) {
+    throw new Error(json?.message || "Failed to fetch food waste logs");
+  }
+  return Array.isArray(json.data) ? (json.data as FoodWasteLog[]) : [];
+}
+
+export async function saveWasteLogToDb(
+  log: Partial<FoodWasteLog>
+): Promise<FoodWasteLog> {
+  const res = await fetch(`${getWasteApiBase()}/waste`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(log),
+  });
+  const json = await res.json();
+  if (!res.ok || !json?.success || !json?.data) {
+    throw new Error(json?.message || "Failed to save food waste log");
+  }
+  return json.data as FoodWasteLog;
+}
+
+export async function deleteWasteLogFromDb(id: string): Promise<void> {
+  const res = await fetch(
+    `${getWasteApiBase()}/waste/${encodeURIComponent(id)}`,
+    { method: "DELETE" }
+  );
+  const json = await res.json();
+  if (!res.ok || !json?.success) {
+    throw new Error(json?.message || "Failed to delete food waste log");
+  }
+}
+
+export async function fetchWasteBoardFromDb(hallId: string): Promise<AiBoardSummary | null> {
+  const res = await fetch(
+    `${getWasteApiBase()}/waste/board?hallId=${encodeURIComponent(hallId)}`,
+    { cache: "no-store" }
+  );
+  const json = await res.json();
+  if (!res.ok || !json?.success) {
+    throw new Error(json?.message || "Failed to fetch AI board summary");
+  }
+  return (json.data as AiBoardSummary | null) || null;
+}
+
+export async function saveWasteBoardToDb(
+  hallId: string,
+  board: AiBoardSummary | null
+): Promise<AiBoardSummary | null> {
+  const res = await fetch(`${getWasteApiBase()}/waste/board`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ hallId, board }),
+  });
+  const json = await res.json();
+  if (!res.ok || !json?.success) {
+    throw new Error(json?.message || "Failed to save AI board summary");
+  }
+  return (json.data as AiBoardSummary | null) || null;
+}

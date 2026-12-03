@@ -60,4 +60,8 @@ const NotificationSchema = new Schema<INotification>(
   { timestamps: true }
 );
 
-export const Notification = mongoose.model<INotification>('Notification', NotificationSchema);
+NotificationSchema.index({ targetAudience: 1, targetHallId: 1, createdAt: -1 });
+
+export const Notification =
+  mongoose.models.Notification ||
+  mongoose.model<INotification>('Notification', NotificationSchema);

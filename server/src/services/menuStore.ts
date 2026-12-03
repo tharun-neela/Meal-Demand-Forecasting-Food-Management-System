@@ -1,6 +1,3 @@
-import fs from 'fs';
-import path from 'path';
-import mongoose from 'mongoose';
 import {
   DAYS_OF_WEEK,
   DayOfWeek,
@@ -11,9 +8,7 @@ import {
   MessMenu,
 } from '../models/MessMenu';
 import { cloneWeekDays, createEmptyWeekDays, INITIAL_MESS_MENUS } from '../data/menuSeedData';
-
-const FALLBACK_DIR = path.resolve(__dirname, '../../data');
-const FALLBACK_FILE = path.join(FALLBACK_DIR, 'menus_fallback.json');
+import { ensureMongoConnected } from '../config/requireMongo';
 
 export class MenuServiceError extends Error {
   statusCode: number;
@@ -21,10 +16,6 @@ export class MenuServiceError extends Error {
     super(message);
     this.statusCode = statusCode;
   }
-}
-
-function isMongoConnected(): boolean {
-  return mongoose.connection.readyState === 1;
 }
 
 export function assertValidDay(day: string): DayOfWeek {
@@ -89,37 +80,6 @@ function isLegacyGenericSeed(parsed: unknown[]): boolean {
   );
 }
 
-function readFallbackStore(): IMessMenuData[] {
-  try {
-    if (!fs.existsSync(FALLBACK_FILE)) {
-      const seeded = INITIAL_MESS_MENUS.map((m) => sanitizeHostelRecord(m));
-      writeFallbackStore(seeded);
-      return seeded;
-    }
-    const raw = fs.readFileSync(FALLBACK_FILE, 'utf-8');
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed) || isLegacyGenericSeed(parsed)) {
-      const seeded = INITIAL_MESS_MENUS.map((m) => sanitizeHostelRecord(m));
-      writeFallbackStore(seeded);
-      return seeded;
-    }
-    return parsed.map((m) => sanitizeHostelRecord(m));
-  } catch {
-    const seeded = INITIAL_MESS_MENUS.map((m) => sanitizeHostelRecord(m));
-    writeFallbackStore(seeded);
-    return seeded;
-  }
-}
-
-function writeFallbackStore(menus: IMessMenuData[]): void {
-  if (!fs.existsSync(FALLBACK_DIR)) {
-    fs.mkdirSync(FALLBACK_DIR, { recursive: true });
-  }
-  const tmpFile = `${FALLBACK_FILE}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(menus, null, 2), 'utf-8');
-  fs.renameSync(tmpFile, FALLBACK_FILE);
-}
-
 async function ensureMongoSeeded(): Promise<void> {
   const count = await MessMenu.countDocuments();
   if (count === 0) {
@@ -133,18 +93,15 @@ async function ensureMongoSeeded(): Promise<void> {
   }
 }
 
-export async function listAllHostelMenus(): Promise<{ menus: IMessMenuData[]; source: 'mongodb' | 'fallback' }> {
-  if (isMongoConnected()) {
-    await ensureMongoSeeded();
-    const docs = await MessMenu.find({}).sort({ hostelId: 1 }).lean();
-    const sanitized = docs.map((d) => sanitizeHostelRecord(d as unknown as IMessMenuData));
-    return { menus: sanitized, source: 'mongodb' };
-  }
-  const menus = readFallbackStore().sort((a, b) => a.hostelId.localeCompare(b.hostelId));
-  return { menus, source: 'fallback' };
+export async function listAllHostelMenus(): Promise<{ menus: IMessMenuData[]; source: 'mongodb' }> {
+  await ensureMongoConnected('list hostel menus');
+  await ensureMongoSeeded();
+  const docs = await MessMenu.find({}).sort({ hostelId: 1 }).lean();
+  const sanitized = docs.map((d) => sanitizeHostelRecord(d as unknown as IMessMenuData));
+  return { menus: sanitized, source: 'mongodb' };
 }
 
-export async function getHostelMenuById(hostelId: string): Promise<{ menu: IMessMenuData; source: 'mongodb' | 'fallback' }> {
+export async function getHostelMenuById(hostelId: string): Promise<{ menu: IMessMenuData; source: 'mongodb' }> {
   const cleanId = hostelId.trim();
   const { menus, source } = await listAllHostelMenus();
   const found = menus.find((m) => m.hostelId.toLowerCase() === cleanId.toLowerCase());
@@ -157,37 +114,26 @@ export async function getHostelMenuById(hostelId: string): Promise<{ menu: IMess
 async function saveUpdatedHostelRecord(
   updated: IMessMenuData,
   lookupHostelId: string = updated.hostelId
-): Promise<{ menu: IMessMenuData; source: 'mongodb' | 'fallback' }> {
+): Promise<{ menu: IMessMenuData; source: 'mongodb' }> {
+  await ensureMongoConnected('update hostel menu');
   const cleanRecord = sanitizeHostelRecord(updated);
-  if (isMongoConnected()) {
-    const saved = await MessMenu.findOneAndUpdate(
-      { hostelId: lookupHostelId },
-      {
-        $set: {
-          hostelId: cleanRecord.hostelId,
-          hostelName: cleanRecord.hostelName,
-          linkedHallIds: cleanRecord.linkedHallIds,
-          activeWeekId: cleanRecord.activeWeekId,
-          weeks: cleanRecord.weeks,
-        },
+  const saved = await MessMenu.findOneAndUpdate(
+    { hostelId: lookupHostelId },
+    {
+      $set: {
+        hostelId: cleanRecord.hostelId,
+        hostelName: cleanRecord.hostelName,
+        linkedHallIds: cleanRecord.linkedHallIds,
+        activeWeekId: cleanRecord.activeWeekId,
+        weeks: cleanRecord.weeks,
       },
-      { new: true, runValidators: true }
-    ).lean();
-    if (!saved) {
-      throw new MenuServiceError(404, `Hostel / Mess "${lookupHostelId}" not found`);
-    }
-    return { menu: sanitizeHostelRecord(saved as unknown as IMessMenuData), source: 'mongodb' };
-  }
-
-  const all = readFallbackStore();
-  const idx = all.findIndex((m) => m.hostelId.toLowerCase() === lookupHostelId.toLowerCase());
-  if (idx === -1) {
+    },
+    { new: true, runValidators: true }
+  ).lean();
+  if (!saved) {
     throw new MenuServiceError(404, `Hostel / Mess "${lookupHostelId}" not found`);
   }
-  cleanRecord.updatedAt = new Date().toISOString();
-  all[idx] = cleanRecord;
-  writeFallbackStore(all);
-  return { menu: cleanRecord, source: 'fallback' };
+  return { menu: sanitizeHostelRecord(saved as unknown as IMessMenuData), source: 'mongodb' };
 }
 
 export async function createHostelMenu(input: {
@@ -198,7 +144,7 @@ export async function createHostelMenu(input: {
   initialWeekId?: string;
   initialWeekLabel?: string;
   updatedBy?: string;
-}): Promise<{ menu: IMessMenuData; source: 'mongodb' | 'fallback' }> {
+}): Promise<{ menu: IMessMenuData; source: 'mongodb' }> {
   const hostelId = String(input.hostelId || '').trim().toUpperCase();
   const hostelName = String(input.hostelName || '').trim();
   if (!hostelId || !hostelName) {
@@ -256,21 +202,15 @@ export async function createHostelMenu(input: {
     updatedAt: new Date().toISOString(),
   };
 
-  if (isMongoConnected()) {
-    const created = await MessMenu.create(newDoc);
-    return { menu: sanitizeHostelRecord(created.toObject() as unknown as IMessMenuData), source: 'mongodb' };
-  }
-
-  const all = readFallbackStore();
-  all.push(newDoc);
-  writeFallbackStore(all);
-  return { menu: newDoc, source: 'fallback' };
+  await ensureMongoConnected('create hostel menu');
+  const created = await MessMenu.create(newDoc);
+  return { menu: sanitizeHostelRecord(created.toObject() as unknown as IMessMenuData), source: 'mongodb' };
 }
 
 export async function updateHostelMenuMeta(
   hostelId: string,
   updates: { newHostelId?: string; hostelName?: string; activeWeekId?: string; linkedHallIds?: string[] }
-): Promise<{ menu: IMessMenuData; source: 'mongodb' | 'fallback' }> {
+): Promise<{ menu: IMessMenuData; source: 'mongodb' }> {
   const { menus } = await listAllHostelMenus();
   const menu = menus.find((m) => m.hostelId.toLowerCase() === hostelId.trim().toLowerCase());
   if (!menu) {
@@ -312,23 +252,14 @@ export async function updateHostelMenuMeta(
   return saveUpdatedHostelRecord(menu, originalHostelId);
 }
 
-export async function deleteHostelMenu(hostelId: string): Promise<{ deletedHostelId: string; source: 'mongodb' | 'fallback' }> {
+export async function deleteHostelMenu(hostelId: string): Promise<{ deletedHostelId: string; source: 'mongodb' }> {
+  await ensureMongoConnected('delete hostel menu');
   const cleanId = hostelId.trim();
-  if (isMongoConnected()) {
-    const deleted = await MessMenu.findOneAndDelete({ hostelId: cleanId });
-    if (!deleted) {
-      throw new MenuServiceError(404, `Hostel / Mess "${cleanId}" not found`);
-    }
-    return { deletedHostelId: cleanId, source: 'mongodb' };
-  }
-
-  const all = readFallbackStore();
-  const next = all.filter((m) => m.hostelId.toLowerCase() !== cleanId.toLowerCase());
-  if (next.length === all.length) {
+  const deleted = await MessMenu.findOneAndDelete({ hostelId: cleanId });
+  if (!deleted) {
     throw new MenuServiceError(404, `Hostel / Mess "${cleanId}" not found`);
   }
-  writeFallbackStore(next);
-  return { deletedHostelId: cleanId, source: 'fallback' };
+  return { deletedHostelId: cleanId, source: 'mongodb' };
 }
 
 export async function createWeekSchedule(
@@ -342,7 +273,7 @@ export async function createWeekSchedule(
     setAsActive?: boolean;
     updatedBy?: string;
   }
-): Promise<{ menu: IMessMenuData; source: 'mongodb' | 'fallback' }> {
+): Promise<{ menu: IMessMenuData; source: 'mongodb' }> {
   const weekId = String(input.weekId || '').trim();
   if (!weekId) {
     throw new MenuServiceError(400, 'weekId is required (e.g. Week-04)');
@@ -392,7 +323,7 @@ export async function updateWeekSchedule(
     setAsActive?: boolean;
     updatedBy?: string;
   }
-): Promise<{ menu: IMessMenuData; source: 'mongodb' | 'fallback' }> {
+): Promise<{ menu: IMessMenuData; source: 'mongodb' }> {
   const { menu } = await getHostelMenuById(hostelId);
   const idx = menu.weeks.findIndex((w) => w.weekId.toLowerCase() === weekId.trim().toLowerCase());
   if (idx === -1) {
@@ -437,7 +368,7 @@ export async function updateWeekSchedule(
 export async function deleteWeekSchedule(
   hostelId: string,
   weekId: string
-): Promise<{ menu: IMessMenuData; source: 'mongodb' | 'fallback' }> {
+): Promise<{ menu: IMessMenuData; source: 'mongodb' }> {
   const { menu } = await getHostelMenuById(hostelId);
   const beforeLen = menu.weeks.length;
   const removed = menu.weeks.find((w) => w.weekId.toLowerCase() === weekId.trim().toLowerCase());
@@ -461,7 +392,7 @@ export async function setSlotDishes(
   mealRaw: string,
   dishesRaw: unknown,
   updatedBy?: string
-): Promise<{ menu: IMessMenuData; source: 'mongodb' | 'fallback' }> {
+): Promise<{ menu: IMessMenuData; source: 'mongodb' }> {
   const day = assertValidDay(dayRaw);
   const mealType = assertValidMealType(mealRaw);
   const dishes = normalizeDishesList(dishesRaw);
@@ -486,7 +417,7 @@ export async function addDishesToSlot(
   mealRaw: string,
   dishesRaw: unknown,
   updatedBy?: string
-): Promise<{ menu: IMessMenuData; source: 'mongodb' | 'fallback' }> {
+): Promise<{ menu: IMessMenuData; source: 'mongodb' }> {
   const day = assertValidDay(dayRaw);
   const mealType = assertValidMealType(mealRaw);
   const incoming = normalizeDishesList(dishesRaw);
@@ -514,7 +445,7 @@ export async function updateDishInSlot(
   dayRaw: string,
   mealRaw: string,
   input: { index?: number; oldName?: string; newName: string; updatedBy?: string }
-): Promise<{ menu: IMessMenuData; source: 'mongodb' | 'fallback' }> {
+): Promise<{ menu: IMessMenuData; source: 'mongodb' }> {
   const day = assertValidDay(dayRaw);
   const mealType = assertValidMealType(mealRaw);
   const cleanNew = String(input.newName || '').trim();
@@ -551,7 +482,7 @@ export async function deleteDishFromSlot(
   dayRaw: string,
   mealRaw: string,
   input: { index?: number; dishName?: string; updatedBy?: string }
-): Promise<{ menu: IMessMenuData; source: 'mongodb' | 'fallback' }> {
+): Promise<{ menu: IMessMenuData; source: 'mongodb' }> {
   const day = assertValidDay(dayRaw);
   const mealType = assertValidMealType(mealRaw);
 
@@ -584,7 +515,7 @@ export async function clearDayOrMealSlot(
   dayRaw: string,
   mealRaw?: string,
   updatedBy?: string
-): Promise<{ menu: IMessMenuData; source: 'mongodb' | 'fallback' }> {
+): Promise<{ menu: IMessMenuData; source: 'mongodb' }> {
   const day = assertValidDay(dayRaw);
   const { menu } = await getHostelMenuById(hostelId);
   const week = menu.weeks.find((w) => w.weekId.toLowerCase() === weekId.trim().toLowerCase());
@@ -606,7 +537,7 @@ export async function clearDayOrMealSlot(
 
 export async function syncAllMenus(
   rawMenus: unknown
-): Promise<{ menus: IMessMenuData[]; source: 'mongodb' | 'fallback' }> {
+): Promise<{ menus: IMessMenuData[]; source: 'mongodb' }> {
   if (!Array.isArray(rawMenus)) {
     throw new MenuServiceError(400, 'menus must be an array');
   }
@@ -644,29 +575,22 @@ export async function syncAllMenus(
     cleanMenus.push(sanitized);
   }
 
-  if (isMongoConnected()) {
-    await MessMenu.deleteMany({});
-    if (cleanMenus.length > 0) {
-      await MessMenu.insertMany(cleanMenus);
-    }
-    const saved = await MessMenu.find({}).sort({ hostelId: 1 }).lean();
-    return {
-      menus: saved.map((d) => sanitizeHostelRecord(d as unknown as IMessMenuData)),
-      source: 'mongodb',
-    };
+  await ensureMongoConnected('sync hostel menus');
+  await MessMenu.deleteMany({});
+  if (cleanMenus.length > 0) {
+    await MessMenu.insertMany(cleanMenus);
   }
-
-  writeFallbackStore(cleanMenus);
-  return { menus: cleanMenus, source: 'fallback' };
+  const saved = await MessMenu.find({}).sort({ hostelId: 1 }).lean();
+  return {
+    menus: saved.map((d) => sanitizeHostelRecord(d as unknown as IMessMenuData)),
+    source: 'mongodb',
+  };
 }
 
-export async function resetAllMenusToSeed(): Promise<{ menus: IMessMenuData[]; source: 'mongodb' | 'fallback' }> {
+export async function resetAllMenusToSeed(): Promise<{ menus: IMessMenuData[]; source: 'mongodb' }> {
+  await ensureMongoConnected('reset hostel menus');
   const seeded = INITIAL_MESS_MENUS.map((m) => sanitizeHostelRecord(m));
-  if (isMongoConnected()) {
-    await MessMenu.deleteMany({});
-    await MessMenu.insertMany(seeded);
-    return { menus: seeded, source: 'mongodb' };
-  }
-  writeFallbackStore(seeded);
-  return { menus: seeded, source: 'fallback' };
+  await MessMenu.deleteMany({});
+  await MessMenu.insertMany(seeded);
+  return { menus: seeded, source: 'mongodb' };
 }

@@ -1,35 +1,54 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
   Building2,
+  CheckCircle2,
   ChevronDown,
   FileSpreadsheet,
   Hash,
+  Plus,
   RotateCcw,
   Search,
+  Trash2,
   User,
   Users,
   UtensilsCrossed,
   X,
 } from "lucide-react";
 import { downloadXlsx } from "@/lib/excelExport";
+import ModalPortal from "@/components/ModalPortal";
 import { loadDiningHalls } from "../dining-halls/diningHallsData";
 import {
+  addStudentOnServer,
+  clearAllStoredStudents,
   DEFAULT_STUDENTS,
-  extractHostelCode,
+  deleteAllStudentsOnServer,
+  deleteSingleStudentOnServer,
+  fetchAndSyncStudentsFromServer,
+  loadStoredStudents,
   MEAL_PLAN_DETAILS,
   MEAL_TYPE_OPTIONS,
   MealPlanType,
-  normalizeDiningHallLabel,
+  restoreDefaultStudentsOnServer,
+  restoreStoredStudents,
+  saveStoredStudents,
   StudentRecord,
+  updateStudentOnServer,
 } from "./studentsData";
 
 type SortField = "registrationNo" | "name" | "hostel" | "diningHall" | "mealType";
 type SortDirection = "asc" | "desc";
+type EditableField =
+  | "registrationNo"
+  | "name"
+  | "hostel"
+  | "diningHall"
+  | "mealType";
 
 function mealBadgeStyle(mealType: MealPlanType): string {
   switch (mealType) {
@@ -62,66 +81,62 @@ export default function StudentsPage() {
   const [sortField, setSortField] = useState<SortField>("registrationNo");
   const [sortDir, setSortDir] = useState<SortDirection>("asc");
 
-  // Selected Student Detail Modal
+  // Modals State
   const [selectedStudent, setSelectedStudent] = useState<StudentRecord | null>(null);
+  const [studentToDelete, setStudentToDelete] = useState<StudentRecord | null>(null);
+  const [isDeleteAllOpen, setIsDeleteAllOpen] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  // Add Student Modal State
+  const [isAddOpen, setIsAddOpen] = useState(false);
+  const [newRegNo, setNewRegNo] = useState("");
+  const [newName, setNewName] = useState("");
+  const [newHostel, setNewHostel] = useState("BH-01");
+  const [newDiningHall, setNewDiningHall] = useState("BH-01 Mess");
+  const [newMealType, setNewMealType] = useState<MealPlanType>("4 Meal");
+  const [addError, setAddError] = useState<string | null>(null);
+
+  // Double-Click Inline Edit State
+  const [editingCell, setEditingCell] = useState<{
+    registrationNo: string;
+    field: EditableField;
+  } | null>(null);
+  const [editValue, setEditValue] = useState("");
+  const [feedback, setFeedback] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+
+  const rowClickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelEditRef = useRef(false);
+  const isCommittingRef = useRef(false);
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showFeedback = useCallback((type: "success" | "error", text: string) => {
+    setFeedback({ type, text });
+    if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+    feedbackTimerRef.current = setTimeout(() => {
+      setFeedback(null);
+    }, 4500);
+  }, []);
 
   useEffect(() => {
     let active = true;
 
     const syncData = async () => {
+      await Promise.resolve();
+      if (!active) return;
+
       const hallNames = loadDiningHalls().map((h) => h.name);
-      if (active && hallNames.length > 0) {
+      if (hallNames.length > 0) {
         setConfiguredHalls(hallNames);
       }
 
-      try {
-        const res = await fetch("http://localhost:5000/api/students");
-        if (!res.ok) return;
-        const json = await res.json();
-        if (!active || !json?.success || !Array.isArray(json.data)) return;
+      setStudents(loadStoredStudents());
 
-        const apiRecords: StudentRecord[] = json.data
-          .filter(
-            (u: { userId?: string; fullName?: string }) =>
-              u.userId && u.fullName
-          )
-          .map(
-            (u: {
-              userId: string;
-              fullName: string;
-              hostelRoom?: string;
-              diningHallId?: string;
-              mealType?: string;
-            }) => {
-              const mealType: MealPlanType =
-                u.mealType === "2 Meal" ||
-                u.mealType === "3 Meal" ||
-                u.mealType === "4 Meal"
-                  ? u.mealType
-                  : "4 Meal";
-
-              return {
-                registrationNo: u.userId.trim(),
-                name: u.fullName.trim(),
-                hostel: extractHostelCode(u.hostelRoom, u.diningHallId),
-                diningHall: normalizeDiningHallLabel(u.diningHallId, hallNames),
-                mealType,
-              };
-            }
-          );
-
-        if (apiRecords.length > 0 && active) {
-          const map = new Map<string, StudentRecord>();
-          for (const s of DEFAULT_STUDENTS) {
-            map.set(s.registrationNo, s);
-          }
-          for (const s of apiRecords) {
-            map.set(s.registrationNo, s);
-          }
-          setStudents(Array.from(map.values()));
-        }
-      } catch {
-        // Fallback silently to DEFAULT_STUDENTS when offline
+      const synced = await fetchAndSyncStudentsFromServer(hallNames);
+      if (active) {
+        setStudents(synced.data);
       }
     };
 
@@ -132,22 +147,39 @@ export default function StudentsPage() {
       if (updated.length > 0) setConfiguredHalls(updated);
     };
 
+    const handleStudentsUpdated = () => {
+      setStudents(loadStoredStudents());
+    };
+
     window.addEventListener("diningHallsUpdated", handleHallsUpdated);
+    window.addEventListener("studentsUpdated", handleStudentsUpdated);
+    window.addEventListener("storage", handleStudentsUpdated);
     return () => {
       active = false;
+      if (rowClickTimerRef.current) clearTimeout(rowClickTimerRef.current);
+      if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
       window.removeEventListener("diningHallsUpdated", handleHallsUpdated);
+      window.removeEventListener("studentsUpdated", handleStudentsUpdated);
+      window.removeEventListener("storage", handleStudentsUpdated);
     };
   }, []);
 
-  // Close details modal on Escape
+  // Close modals on Escape
   useEffect(() => {
-    if (!selectedStudent) return;
+    if (!selectedStudent && !studentToDelete && !isDeleteAllOpen && !isAddOpen) {
+      return;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setSelectedStudent(null);
+      if (e.key === "Escape") {
+        setSelectedStudent(null);
+        setStudentToDelete(null);
+        setIsDeleteAllOpen(false);
+        setIsAddOpen(false);
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [selectedStudent]);
+  }, [selectedStudent, studentToDelete, isDeleteAllOpen, isAddOpen]);
 
   // Derived filter options
   const hostelOptions = useMemo(() => {
@@ -168,7 +200,11 @@ export default function StudentsPage() {
     const query = regSearch.trim().toLowerCase();
 
     const list = students.filter((student) => {
-      if (query && !student.registrationNo.toLowerCase().includes(query)) {
+      if (
+        query &&
+        !student.registrationNo.toLowerCase().includes(query) &&
+        !student.name.toLowerCase().includes(query)
+      ) {
         return false;
       }
       if (mealTypeFilter !== "all" && student.mealType !== mealTypeFilter) {
@@ -229,6 +265,237 @@ export default function StudentsPage() {
     );
   };
 
+  const startInlineEdit = (
+    student: StudentRecord,
+    field: EditableField,
+    e: React.MouseEvent
+  ) => {
+    e.stopPropagation();
+    if (rowClickTimerRef.current) {
+      clearTimeout(rowClickTimerRef.current);
+      rowClickTimerRef.current = null;
+    }
+    cancelEditRef.current = false;
+    isCommittingRef.current = false;
+    setEditingCell({ registrationNo: student.registrationNo, field });
+    setEditValue(student[field]);
+  };
+
+  const handleRowSingleClick = (student: StudentRecord) => {
+    if (editingCell) return;
+    if (rowClickTimerRef.current) clearTimeout(rowClickTimerRef.current);
+    rowClickTimerRef.current = setTimeout(() => {
+      setSelectedStudent(student);
+      rowClickTimerRef.current = null;
+    }, 220);
+  };
+
+  const commitInlineEdit = async (overrideValue?: string) => {
+    if (!editingCell || isCommittingRef.current) return;
+    if (cancelEditRef.current) {
+      cancelEditRef.current = false;
+      setEditingCell(null);
+      return;
+    }
+
+    isCommittingRef.current = true;
+    const { registrationNo: originalRegNo, field } = editingCell;
+    const trimmed = (overrideValue !== undefined ? overrideValue : editValue).trim();
+
+    const target = students.find((s) => s.registrationNo === originalRegNo);
+    if (!target) {
+      setEditingCell(null);
+      isCommittingRef.current = false;
+      return;
+    }
+
+    if (!trimmed) {
+      showFeedback("error", `${field} cannot be empty.`);
+      setEditingCell(null);
+      isCommittingRef.current = false;
+      return;
+    }
+
+    if (trimmed === target[field]) {
+      setEditingCell(null);
+      isCommittingRef.current = false;
+      return;
+    }
+
+    if (field === "registrationNo") {
+      const duplicate = students.some(
+        (s) =>
+          s.registrationNo !== originalRegNo &&
+          s.registrationNo.toLowerCase() === trimmed.toLowerCase()
+      );
+      if (duplicate) {
+        showFeedback(
+          "error",
+          `Registration No "${trimmed}" is already assigned to another student.`
+        );
+        setEditingCell(null);
+        isCommittingRef.current = false;
+        return;
+      }
+    }
+
+    const patch: Partial<StudentRecord> = {
+      [field]: field === "mealType" ? (trimmed as MealPlanType) : trimmed,
+    };
+
+    try {
+      const updated = await updateStudentOnServer(originalRegNo, patch);
+      const nextList = students.map((s) =>
+        s.registrationNo === originalRegNo ? updated : s
+      );
+      setStudents(nextList);
+      saveStoredStudents(nextList);
+      setEditingCell(null);
+
+      if (field === "registrationNo") {
+        showFeedback(
+          "success",
+          `Updated Registration No from ${originalRegNo} to ${updated.registrationNo}. Previous Reg No (${originalRegNo}) can no longer log in.`
+        );
+      } else {
+        const label =
+          field === "name"
+            ? "Name"
+            : field === "hostel"
+            ? "Hostel"
+            : field === "diningHall"
+            ? "Dining Hall"
+            : "Meal Plan";
+        showFeedback(
+          "success",
+          `Updated ${label} for ${updated.name} (${updated.registrationNo}).`
+        );
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Failed to save changes.";
+      if (msg.toLowerCase().includes("fetch") || msg.toLowerCase().includes("network")) {
+        const localUpdated: StudentRecord = { ...target, ...patch };
+        const nextList = students.map((s) =>
+          s.registrationNo === originalRegNo ? localUpdated : s
+        );
+        setStudents(nextList);
+        saveStoredStudents(nextList);
+        setEditingCell(null);
+        showFeedback(
+          "success",
+          `Updated ${localUpdated.name} (${localUpdated.registrationNo}) locally.`
+        );
+      } else {
+        showFeedback("error", msg);
+        setEditingCell(null);
+      }
+    } finally {
+      isCommittingRef.current = false;
+    }
+  };
+
+  const handleConfirmDeleteSingle = async () => {
+    if (!studentToDelete) return;
+    setIsDeleting(true);
+    const victim = studentToDelete;
+
+    try {
+      await deleteSingleStudentOnServer(victim.registrationNo);
+    } catch {
+      // Proceed locally if server unreachable
+    }
+
+    const nextList = students.filter(
+      (s) => s.registrationNo.toLowerCase() !== victim.registrationNo.toLowerCase()
+    );
+    setStudents(nextList);
+    saveStoredStudents(nextList);
+
+    if (selectedStudent?.registrationNo === victim.registrationNo) {
+      setSelectedStudent(null);
+    }
+    setStudentToDelete(null);
+    setIsDeleting(false);
+    showFeedback(
+      "success",
+      `Deleted student ${victim.name} (${victim.registrationNo}). Login access and personal meal records cleared.`
+    );
+  };
+
+  const handleDeleteAllStudents = async () => {
+    setIsDeleting(true);
+    const totalCount = students.length;
+    try {
+      await deleteAllStudentsOnServer();
+    } catch {
+      // Proceed with clearing local storage even if backend is restarting
+    }
+    clearAllStoredStudents();
+    setStudents([]);
+    setSelectedStudent(null);
+    setIsDeleteAllOpen(false);
+    setIsDeleting(false);
+    showFeedback(
+      "success",
+      `Deleted all ${totalCount} students and cleared all Student Portal data & login access.`
+    );
+  };
+
+  const handleRestoreSampleStudents = async () => {
+    const restoredFromServer = await restoreDefaultStudentsOnServer();
+    restoreStoredStudents();
+    saveStoredStudents(restoredFromServer);
+    setStudents(restoredFromServer);
+    showFeedback("success", "Restored sample student records.");
+  };
+
+  const handleOpenAddModal = () => {
+    setNewRegNo(`1230${Math.floor(1000 + Math.random() * 8999)}`);
+    setNewName("");
+    setNewHostel("BH-01");
+    setNewDiningHall(diningHallOptions[0] || "BH-01 Mess");
+    setNewMealType("4 Meal");
+    setAddError(null);
+    setIsAddOpen(true);
+  };
+
+  const handleCreateStudentSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const regNo = newRegNo.trim();
+    const name = newName.trim();
+    const hostel = newHostel.trim();
+    const diningHall = newDiningHall.trim();
+
+    if (!regNo || !name || !hostel || !diningHall) {
+      setAddError("Registration No, Name, Hostel, Dining Hall, and Meal Type are required.");
+      return;
+    }
+
+    if (students.some((s) => s.registrationNo.toLowerCase() === regNo.toLowerCase())) {
+      setAddError(`Registration No "${regNo}" already exists.`);
+      return;
+    }
+
+    const record: StudentRecord = {
+      registrationNo: regNo,
+      name,
+      hostel,
+      diningHall,
+      mealType: newMealType,
+    };
+
+    try {
+      const saved = await addStudentOnServer(record);
+      const nextList = [saved, ...students];
+      setStudents(nextList);
+      saveStoredStudents(nextList);
+      setIsAddOpen(false);
+      showFeedback("success", `Added student ${saved.name} (${saved.registrationNo}).`);
+    } catch (err: unknown) {
+      setAddError(err instanceof Error ? err.message : "Failed to add student.");
+    }
+  };
+
   const handleSort = (field: SortField) => {
     if (sortField === field) {
       setSortDir((prev) => (prev === "asc" ? "desc" : "asc"));
@@ -261,7 +528,7 @@ export default function StudentsPage() {
                 htmlFor="student-reg-search"
                 className="text-[11px] font-bold tracking-wider text-slate-500 uppercase"
               >
-                Registration No
+                Registration No / Name
               </label>
               <div className="relative flex items-center">
                 <Search className="pointer-events-none absolute left-3.5 h-4 w-4 text-slate-400" />
@@ -270,7 +537,7 @@ export default function StudentsPage() {
                   type="text"
                   value={regSearch}
                   onChange={(e) => setRegSearch(e.target.value)}
-                  placeholder="Search by Registration No (e.g. 12204918)"
+                  placeholder="Search by Reg No or name (e.g. 12204918)"
                   className="h-10 w-full rounded-lg border border-slate-300 bg-white pr-9 pl-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#f36f21] focus:ring-2 focus:ring-[#f36f21]/15 focus:outline-none"
                 />
                 {regSearch && (
@@ -365,20 +632,26 @@ export default function StudentsPage() {
             </div>
           </div>
 
-          {/* Record Count & Reset Row */}
+          {/* Record Count & Action Row */}
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
-            <div className="inline-flex items-center gap-2 text-xs font-medium text-slate-500">
-              <Users className="h-3.5 w-3.5 text-[#f36f21]" />
-              <span>
-                Showing{" "}
-                <strong className="font-semibold text-slate-800">
-                  {filteredStudents.length}
-                </strong>{" "}
-                of{" "}
-                <strong className="font-semibold text-slate-800">
-                  {students.length}
-                </strong>{" "}
-                students
+            <div className="flex flex-wrap items-center gap-3 text-xs font-medium text-slate-500">
+              <div className="inline-flex items-center gap-2">
+                <Users className="h-3.5 w-3.5 text-[#f36f21]" />
+                <span>
+                  Showing{" "}
+                  <strong className="font-semibold text-slate-800">
+                    {filteredStudents.length}
+                  </strong>{" "}
+                  of{" "}
+                  <strong className="font-semibold text-slate-800">
+                    {students.length}
+                  </strong>{" "}
+                  students
+                </span>
+              </div>
+              <span className="hidden text-slate-300 sm:inline">|</span>
+              <span className="text-[11px] text-slate-400">
+                Double-click Reg No, Name, Hostel, Dining Hall, or Meal Type to edit inline
               </span>
             </div>
 
@@ -396,6 +669,15 @@ export default function StudentsPage() {
 
               <button
                 type="button"
+                onClick={handleOpenAddModal}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#f36f21] px-3.5 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#d95811]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Add Student</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={handleExportExcel}
                 disabled={filteredStudents.length === 0}
                 title="Download filtered student records as an Excel (.xlsx) sheet"
@@ -404,14 +686,53 @@ export default function StudentsPage() {
                 <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
                 <span>Export Excel</span>
               </button>
+
+              <button
+                type="button"
+                onClick={() => setIsDeleteAllOpen(true)}
+                disabled={students.length === 0}
+                title="Delete all student records and student portal data"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-1.5 text-xs font-semibold text-red-700 shadow-2xs transition hover:border-red-300 hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5 text-red-600" />
+                <span>Delete All Students</span>
+              </button>
             </div>
           </div>
         </div>
 
-        {/* Simple Modern Student Records Table */}
+        {/* Status Toast Banner */}
+        {feedback && (
+          <div
+            className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs font-semibold shadow-2xs ${
+              feedback.type === "error"
+                ? "border-red-200 bg-red-50 text-red-700"
+                : "border-emerald-200 bg-emerald-50 text-emerald-800"
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              {feedback.type === "error" ? (
+                <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
+              ) : (
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+              )}
+              <span>{feedback.text}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFeedback(null)}
+              className="cursor-pointer rounded p-0.5 hover:bg-black/5"
+              aria-label="Dismiss notification"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Student Records Table */}
         <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[680px] border-collapse text-left">
+            <table className="w-full min-w-[820px] border-collapse text-left">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/90 text-[11px] font-bold tracking-wider text-slate-500 uppercase">
                   <th className="px-5 py-3.5">
@@ -464,25 +785,29 @@ export default function StudentsPage() {
                       {renderSortIcon("mealType")}
                     </button>
                   </th>
+                  <th className="px-5 py-3.5 text-right">Actions</th>
                 </tr>
               </thead>
 
               <tbody className="divide-y divide-slate-100 text-sm">
                 {filteredStudents.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="px-6 py-14 text-center">
+                    <td colSpan={6} className="px-6 py-14 text-center">
                       <div className="mx-auto flex max-w-sm flex-col items-center">
                         <div className="flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-400">
                           <Search className="h-5 w-5" />
                         </div>
                         <p className="mt-3 text-sm font-semibold text-slate-800">
-                          No students found
+                          {students.length === 0
+                            ? "All student records deleted"
+                            : "No students found"}
                         </p>
                         <p className="mt-1 text-xs text-slate-500">
-                          Try a different registration number or adjust the active
-                          filters.
+                          {students.length === 0
+                            ? "The student directory and student portal data have been cleared."
+                            : "Try a different registration number or adjust the active filters."}
                         </p>
-                        {hasActiveFilters && (
+                        {hasActiveFilters && students.length > 0 && (
                           <button
                             type="button"
                             onClick={handleResetFilters}
@@ -492,146 +817,620 @@ export default function StudentsPage() {
                             <span>Clear Filters</span>
                           </button>
                         )}
+                        {students.length === 0 && (
+                          <div className="mt-4 flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={handleOpenAddModal}
+                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#f36f21] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#d95811]"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                              <span>Add Student</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleRestoreSampleStudents}
+                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" />
+                              <span>Restore Sample Students</span>
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </td>
                   </tr>
                 ) : (
-                  filteredStudents.map((student) => (
-                    <tr
-                      key={student.registrationNo}
-                      onClick={() => setSelectedStudent(student)}
-                      className="cursor-pointer transition-colors hover:bg-orange-50/45"
-                      title="Click to inspect student details"
-                    >
-                      <td className="px-5 py-3.5 whitespace-nowrap">
-                        <span className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-xs font-semibold text-slate-800 tabular-nums">
-                          {student.registrationNo}
-                        </span>
-                      </td>
-                      <td className="px-5 py-3.5 font-medium whitespace-nowrap text-slate-900">
-                        {student.name}
-                      </td>
-                      <td className="px-5 py-3.5 whitespace-nowrap text-slate-700">
-                        <span className="inline-flex items-center rounded-md border border-slate-200/80 bg-slate-100/80 px-2.5 py-1 text-xs font-semibold text-slate-700">
-                          {student.hostel}
-                        </span>
-                      </td>
-                      <td className="px-5 py-3.5 whitespace-nowrap text-slate-700">
-                        {student.diningHall}
-                      </td>
-                      <td className="px-5 py-3.5 whitespace-nowrap">
-                        <span
-                          className={`inline-flex items-center rounded-full border px-3 py-0.5 text-xs font-semibold ${mealBadgeStyle(
-                            student.mealType
-                          )}`}
+                  filteredStudents.map((student) => {
+                    const isEditingReg =
+                      editingCell?.registrationNo === student.registrationNo &&
+                      editingCell.field === "registrationNo";
+                    const isEditingName =
+                      editingCell?.registrationNo === student.registrationNo &&
+                      editingCell.field === "name";
+                    const isEditingHostel =
+                      editingCell?.registrationNo === student.registrationNo &&
+                      editingCell.field === "hostel";
+                    const isEditingHall =
+                      editingCell?.registrationNo === student.registrationNo &&
+                      editingCell.field === "diningHall";
+                    const isEditingMeal =
+                      editingCell?.registrationNo === student.registrationNo &&
+                      editingCell.field === "mealType";
+
+                    return (
+                      <tr
+                        key={student.registrationNo}
+                        onClick={() => handleRowSingleClick(student)}
+                        className="cursor-pointer transition-colors hover:bg-orange-50/45"
+                      >
+                        {/* Registration No (Double-click editable) */}
+                        <td
+                          className="px-5 py-3.5 whitespace-nowrap"
+                          onDoubleClick={(e) =>
+                            startInlineEdit(student, "registrationNo", e)
+                          }
+                          title="Double-click to edit Registration No"
                         >
-                          {student.mealType}
-                        </span>
-                      </td>
-                    </tr>
-                  ))
+                          {isEditingReg ? (
+                            <input
+                              type="text"
+                              autoFocus
+                              value={editValue}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={(e) => setEditValue(e.target.value)}
+                              onBlur={() => void commitInlineEdit()}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  void commitInlineEdit();
+                                } else if (e.key === "Escape") {
+                                  cancelEditRef.current = true;
+                                  setEditingCell(null);
+                                }
+                              }}
+                              className="w-28 rounded-md border border-[#f36f21] bg-white px-2.5 py-1 font-mono text-xs font-semibold text-slate-900 ring-2 ring-[#f36f21]/15 outline-none"
+                            />
+                          ) : (
+                            <span className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-xs font-semibold text-slate-800 tabular-nums hover:border-[#f36f21]/50">
+                              {student.registrationNo}
+                            </span>
+                          )}
+                        </td>
+
+                        {/* Name (Double-click editable) */}
+                        <td
+                          className="px-5 py-3.5 font-medium whitespace-nowrap text-slate-900"
+                          onDoubleClick={(e) => startInlineEdit(student, "name", e)}
+                          title="Double-click to edit Student Name"
+                        >
+                          {isEditingName ? (
+                            <input
+                              type="text"
+                              autoFocus
+                              value={editValue}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={(e) => setEditValue(e.target.value)}
+                              onBlur={() => void commitInlineEdit()}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  void commitInlineEdit();
+                                } else if (e.key === "Escape") {
+                                  cancelEditRef.current = true;
+                                  setEditingCell(null);
+                                }
+                              }}
+                              className="w-44 rounded-md border border-[#f36f21] bg-white px-2.5 py-1 text-sm font-medium text-slate-900 ring-2 ring-[#f36f21]/15 outline-none"
+                            />
+                          ) : (
+                            <span className="rounded px-1 py-0.5 transition hover:bg-orange-100/60">
+                              {student.name}
+                            </span>
+                          )}
+                        </td>
+
+                        {/* Hostel (Double-click editable) */}
+                        <td
+                          className="px-5 py-3.5 whitespace-nowrap text-slate-700"
+                          onDoubleClick={(e) => startInlineEdit(student, "hostel", e)}
+                          title="Double-click to edit Hostel"
+                        >
+                          {isEditingHostel ? (
+                            <input
+                              type="text"
+                              autoFocus
+                              value={editValue}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={(e) => setEditValue(e.target.value)}
+                              onBlur={() => void commitInlineEdit()}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  void commitInlineEdit();
+                                } else if (e.key === "Escape") {
+                                  cancelEditRef.current = true;
+                                  setEditingCell(null);
+                                }
+                              }}
+                              className="w-24 rounded-md border border-[#f36f21] bg-white px-2.5 py-1 text-xs font-semibold text-slate-900 ring-2 ring-[#f36f21]/15 outline-none"
+                            />
+                          ) : (
+                            <span className="inline-flex items-center rounded-md border border-slate-200/80 bg-slate-100/80 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:border-[#f36f21]/50">
+                              {student.hostel}
+                            </span>
+                          )}
+                        </td>
+
+                        {/* Dining Hall (Double-click editable) */}
+                        <td
+                          className="px-5 py-3.5 whitespace-nowrap text-slate-700"
+                          onDoubleClick={(e) =>
+                            startInlineEdit(student, "diningHall", e)
+                          }
+                          title="Double-click to edit Dining Hall"
+                        >
+                          {isEditingHall ? (
+                            <select
+                              autoFocus
+                              value={editValue}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={(e) => {
+                                setEditValue(e.target.value);
+                                void commitInlineEdit(e.target.value);
+                              }}
+                              onBlur={() => void commitInlineEdit()}
+                              onKeyDown={(e) => {
+                                if (e.key === "Escape") {
+                                  cancelEditRef.current = true;
+                                  setEditingCell(null);
+                                }
+                              }}
+                              className="h-8 rounded-md border border-[#f36f21] bg-white px-2 text-xs font-semibold text-slate-900 ring-2 ring-[#f36f21]/15 outline-none"
+                            >
+                              {Array.from(
+                                new Set([...diningHallOptions, student.diningHall])
+                              ).map((hall) => (
+                                <option key={hall} value={hall}>
+                                  {hall}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span className="rounded px-1 py-0.5 transition hover:bg-orange-100/60">
+                              {student.diningHall}
+                            </span>
+                          )}
+                        </td>
+
+                        {/* Meal Type (Double-click editable) */}
+                        <td
+                          className="px-5 py-3.5 whitespace-nowrap"
+                          onDoubleClick={(e) => startInlineEdit(student, "mealType", e)}
+                          title="Double-click to edit Meal Plan"
+                        >
+                          {isEditingMeal ? (
+                            <select
+                              autoFocus
+                              value={editValue}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={(e) => {
+                                setEditValue(e.target.value);
+                                void commitInlineEdit(e.target.value);
+                              }}
+                              onBlur={() => void commitInlineEdit()}
+                              onKeyDown={(e) => {
+                                if (e.key === "Escape") {
+                                  cancelEditRef.current = true;
+                                  setEditingCell(null);
+                                }
+                              }}
+                              className="h-8 rounded-md border border-[#f36f21] bg-white px-2 text-xs font-semibold text-slate-900 ring-2 ring-[#f36f21]/15 outline-none"
+                            >
+                              {MEAL_TYPE_OPTIONS.map((plan) => (
+                                <option key={plan} value={plan}>
+                                  {plan}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span
+                              className={`inline-flex items-center rounded-full border px-3 py-0.5 text-xs font-semibold ${mealBadgeStyle(
+                                student.mealType
+                              )}`}
+                            >
+                              {student.mealType}
+                            </span>
+                          )}
+                        </td>
+
+                        {/* Delete Single Student */}
+                        <td
+                          className="px-5 py-3.5 text-right whitespace-nowrap"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setStudentToDelete(student)}
+                            title={`Delete ${student.name} (${student.registrationNo})`}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1 text-xs font-semibold text-red-600 transition hover:border-red-300 hover:bg-red-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>Delete</span>
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
           </div>
         </div>
 
-        {/* Student Details Modal on Row Click */}
+        {/* Student Details Modal on Row Click (Full Viewport Overlay via Portal, single top-right close) */}
         {selectedStudent && (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[2px]"
-            onClick={() => setSelectedStudent(null)}
-          >
+          <ModalPortal>
             <div
-              className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl"
-              onClick={(e) => e.stopPropagation()}
+              className="fixed inset-0 z-[1200] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-[3px]"
+              onClick={() => setSelectedStudent(null)}
             >
-              <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-full bg-orange-50 text-[#f36f21]">
-                    <User className="h-4.5 w-4.5" />
+              <div
+                className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-full bg-orange-50 text-[#f36f21]">
+                      <User className="h-4.5 w-4.5" />
+                    </div>
+                    <div>
+                      <h2 className="text-base font-bold text-slate-900">
+                        {selectedStudent.name}
+                      </h2>
+                      <p className="font-mono text-xs text-slate-500">
+                        Reg. No: {selectedStudent.registrationNo}
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <h2 className="text-base font-bold text-slate-900">
-                      {selectedStudent.name}
-                    </h2>
-                    <p className="font-mono text-xs text-slate-500">
-                      Reg. No: {selectedStudent.registrationNo}
+
+                  <button
+                    type="button"
+                    onClick={() => setSelectedStudent(null)}
+                    aria-label="Close student details"
+                    className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 p-5 sm:grid-cols-2">
+                  <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3.5">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold tracking-wider text-slate-400 uppercase">
+                      <Hash className="h-3.5 w-3.5" />
+                      <span>Registration No</span>
+                    </div>
+                    <p className="mt-1 font-mono text-sm font-semibold text-slate-900">
+                      {selectedStudent.registrationNo}
                     </p>
                   </div>
-                </div>
 
-                <button
-                  type="button"
-                  onClick={() => setSelectedStudent(null)}
-                  aria-label="Close student details"
-                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 gap-3 p-5 sm:grid-cols-2">
-                <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3.5">
-                  <div className="flex items-center gap-1.5 text-[11px] font-bold tracking-wider text-slate-400 uppercase">
-                    <Hash className="h-3.5 w-3.5" />
-                    <span>Registration No</span>
+                  <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3.5">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold tracking-wider text-slate-400 uppercase">
+                      <Building2 className="h-3.5 w-3.5" />
+                      <span>Hostel</span>
+                    </div>
+                    <p className="mt-1 text-sm font-semibold text-slate-900">
+                      {selectedStudent.hostel}
+                    </p>
                   </div>
-                  <p className="mt-1 font-mono text-sm font-semibold text-slate-900">
-                    {selectedStudent.registrationNo}
-                  </p>
-                </div>
 
-                <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3.5">
-                  <div className="flex items-center gap-1.5 text-[11px] font-bold tracking-wider text-slate-400 uppercase">
-                    <Building2 className="h-3.5 w-3.5" />
-                    <span>Hostel</span>
+                  <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3.5">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold tracking-wider text-slate-400 uppercase">
+                      <UtensilsCrossed className="h-3.5 w-3.5" />
+                      <span>Allotted Dining Hall</span>
+                    </div>
+                    <p className="mt-1 text-sm font-semibold text-slate-900">
+                      {selectedStudent.diningHall}
+                    </p>
                   </div>
-                  <p className="mt-1 text-sm font-semibold text-slate-900">
-                    {selectedStudent.hostel}
-                  </p>
-                </div>
 
-                <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3.5">
-                  <div className="flex items-center gap-1.5 text-[11px] font-bold tracking-wider text-slate-400 uppercase">
-                    <UtensilsCrossed className="h-3.5 w-3.5" />
-                    <span>Allotted Dining Hall</span>
-                  </div>
-                  <p className="mt-1 text-sm font-semibold text-slate-900">
-                    {selectedStudent.diningHall}
-                  </p>
-                </div>
-
-                <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3.5">
-                  <div className="text-[11px] font-bold tracking-wider text-slate-400 uppercase">
-                    Meal Type
-                  </div>
-                  <div className="mt-1 flex flex-col gap-0.5">
-                    <span
-                      className={`inline-flex w-fit items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${mealBadgeStyle(
-                        selectedStudent.mealType
-                      )}`}
-                    >
-                      {selectedStudent.mealType}
-                    </span>
-                    <span className="text-[11px] text-slate-500">
-                      {MEAL_PLAN_DETAILS[selectedStudent.mealType]}
-                    </span>
+                  <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3.5">
+                    <div className="text-[11px] font-bold tracking-wider text-slate-400 uppercase">
+                      Meal Type
+                    </div>
+                    <div className="mt-1 flex flex-col gap-0.5">
+                      <span
+                        className={`inline-flex w-fit items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${mealBadgeStyle(
+                          selectedStudent.mealType
+                        )}`}
+                      >
+                        {selectedStudent.mealType}
+                      </span>
+                      <span className="text-[11px] text-slate-500">
+                        {MEAL_PLAN_DETAILS[selectedStudent.mealType]}
+                      </span>
+                    </div>
                   </div>
                 </div>
-              </div>
-
-              <div className="flex justify-end border-t border-slate-100 bg-slate-50 px-5 py-3">
-                <button
-                  type="button"
-                  onClick={() => setSelectedStudent(null)}
-                  className="cursor-pointer rounded-lg border border-slate-300 bg-white px-4 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
-                >
-                  Close
-                </button>
               </div>
             </div>
-          </div>
+          </ModalPortal>
+        )}
+
+        {/* Delete Single Student Confirmation Modal */}
+        {studentToDelete && (
+          <ModalPortal>
+            <div
+              className="fixed inset-0 z-[1200] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-[3px]"
+              onClick={() => !isDeleting && setStudentToDelete(null)}
+            >
+              <div
+                className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-full bg-red-50 text-red-600">
+                      <AlertTriangle className="h-5 w-5" />
+                    </div>
+                    <h2 className="text-base font-bold text-slate-900">
+                      Delete Student Record?
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => !isDeleting && setStudentToDelete(null)}
+                    aria-label="Close confirmation dialog"
+                    className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="space-y-2 px-5 py-4 text-sm text-slate-600">
+                  <p>
+                    Delete{" "}
+                    <strong className="font-semibold text-slate-900">
+                      {studentToDelete.name}
+                    </strong>{" "}
+                    (<span className="font-mono">{studentToDelete.registrationNo}</span>)
+                    from{" "}
+                    <strong className="font-semibold text-slate-900">
+                      {studentToDelete.diningHall}
+                    </strong>
+                    ?
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    This revokes their student portal login with Registration No{" "}
+                    <strong className="font-mono text-slate-700">
+                      {studentToDelete.registrationNo}
+                    </strong>{" "}
+                    and deletes their meal scan, feedback, and poll records.
+                  </p>
+                </div>
+
+                <div className="flex justify-end gap-2.5 border-t border-slate-100 bg-slate-50 px-5 py-3">
+                  <button
+                    type="button"
+                    disabled={isDeleting}
+                    onClick={() => setStudentToDelete(null)}
+                    className="cursor-pointer rounded-lg border border-slate-300 bg-white px-4 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isDeleting}
+                    onClick={handleConfirmDeleteSingle}
+                    className="cursor-pointer rounded-lg bg-red-600 px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-red-700 disabled:opacity-50"
+                  >
+                    {isDeleting ? "Deleting..." : "Yes, Delete Student"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </ModalPortal>
+        )}
+
+        {/* Delete All Students Confirmation Modal */}
+        {isDeleteAllOpen && (
+          <ModalPortal>
+            <div
+              className="fixed inset-0 z-[1200] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-[3px]"
+              onClick={() => !isDeleting && setIsDeleteAllOpen(false)}
+            >
+              <div
+                className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-full bg-red-50 text-red-600">
+                      <AlertTriangle className="h-5 w-5" />
+                    </div>
+                    <h2 className="text-base font-bold text-slate-900">
+                      Delete All Student Data?
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => !isDeleting && setIsDeleteAllOpen(false)}
+                    aria-label="Close confirmation dialog"
+                    className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="space-y-2 px-5 py-4 text-sm text-slate-600">
+                  <p>
+                    This will permanently delete all{" "}
+                    <strong className="font-semibold text-slate-900">
+                      {students.length}
+                    </strong>{" "}
+                    student records, revoke all student logins, and delete all data
+                    across the Student Portal (Meal History, Analytics, Polls,
+                    Feedback &amp; Attendance).
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    All student views will stay empty across page reloads until new
+                    students are added or restored.
+                  </p>
+                </div>
+
+                <div className="flex justify-end gap-2.5 border-t border-slate-100 bg-slate-50 px-5 py-3">
+                  <button
+                    type="button"
+                    disabled={isDeleting}
+                    onClick={() => setIsDeleteAllOpen(false)}
+                    className="cursor-pointer rounded-lg border border-slate-300 bg-white px-4 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isDeleting}
+                    onClick={handleDeleteAllStudents}
+                    className="cursor-pointer rounded-lg bg-red-600 px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-red-700 disabled:opacity-50"
+                  >
+                    {isDeleting ? "Deleting..." : "Yes, Delete All Students"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </ModalPortal>
+        )}
+
+        {/* Add Student Modal */}
+        {isAddOpen && (
+          <ModalPortal>
+            <div
+              className="fixed inset-0 z-[1200] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-[3px]"
+              onClick={() => setIsAddOpen(false)}
+            >
+              <div
+                className="w-full max-w-lg overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+                  <h2 className="text-base font-bold text-slate-900">
+                    Add New Student
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setIsAddOpen(false)}
+                    aria-label="Close modal"
+                    className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <form onSubmit={handleCreateStudentSubmit}>
+                  <div className="grid grid-cols-1 gap-3.5 p-5 sm:grid-cols-2">
+                    <div className="flex flex-col gap-1">
+                      <label className="text-xs font-semibold text-slate-700">
+                        Registration No *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={newRegNo}
+                        onChange={(e) => setNewRegNo(e.target.value)}
+                        placeholder="e.g. 12304567"
+                        className="h-9.5 rounded-lg border border-slate-300 px-3 font-mono text-sm text-slate-900 focus:border-[#f36f21] focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="flex flex-col gap-1">
+                      <label className="text-xs font-semibold text-slate-700">
+                        Student Name *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={newName}
+                        onChange={(e) => setNewName(e.target.value)}
+                        placeholder="e.g. Rohit Kumar"
+                        className="h-9.5 rounded-lg border border-slate-300 px-3 text-sm text-slate-900 focus:border-[#f36f21] focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="flex flex-col gap-1">
+                      <label className="text-xs font-semibold text-slate-700">
+                        Hostel *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={newHostel}
+                        onChange={(e) => setNewHostel(e.target.value)}
+                        placeholder="e.g. BH-01"
+                        className="h-9.5 rounded-lg border border-slate-300 px-3 text-sm text-slate-900 focus:border-[#f36f21] focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="flex flex-col gap-1">
+                      <label className="text-xs font-semibold text-slate-700">
+                        Dining Hall *
+                      </label>
+                      <select
+                        value={newDiningHall}
+                        onChange={(e) => setNewDiningHall(e.target.value)}
+                        className="h-9.5 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-[#f36f21] focus:outline-none"
+                      >
+                        {diningHallOptions.map((h) => (
+                          <option key={h} value={h}>
+                            {h}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="flex flex-col gap-1 sm:col-span-2">
+                      <label className="text-xs font-semibold text-slate-700">
+                        Meal Plan *
+                      </label>
+                      <select
+                        value={newMealType}
+                        onChange={(e) => setNewMealType(e.target.value as MealPlanType)}
+                        className="h-9.5 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-[#f36f21] focus:outline-none"
+                      >
+                        {MEAL_TYPE_OPTIONS.map((plan) => (
+                          <option key={plan} value={plan}>
+                            {plan} ({MEAL_PLAN_DETAILS[plan]})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {addError && (
+                      <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 sm:col-span-2">
+                        {addError}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex justify-end gap-2.5 border-t border-slate-100 bg-slate-50 px-5 py-3">
+                    <button
+                      type="button"
+                      onClick={() => setIsAddOpen(false)}
+                      className="cursor-pointer rounded-lg border border-slate-300 bg-white px-4 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="cursor-pointer rounded-lg bg-[#f36f21] px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-[#d95811]"
+                    >
+                      Save Student
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </ModalPortal>
         )}
       </div>
     </div>

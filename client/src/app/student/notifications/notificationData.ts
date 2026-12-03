@@ -1,3 +1,5 @@
+import { isStudentsCleared } from "../../mess-admin/students/studentsData";
+
 export type NotificationCategory =
   | "menu"
   | "timing"
@@ -256,6 +258,7 @@ export const NOTIFICATIONS_STORAGE_KEY = "lpu_student_notifications_v5";
 
 export function getStoredNotifications(): NotificationItem[] {
   if (typeof window === "undefined") return INITIAL_NOTIFICATIONS;
+  if (isStudentsCleared()) return [];
   try {
     const raw = localStorage.getItem(NOTIFICATIONS_STORAGE_KEY);
     if (raw !== null) {

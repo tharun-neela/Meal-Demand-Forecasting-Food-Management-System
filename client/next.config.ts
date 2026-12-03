@@ -5,8 +5,14 @@ const nextConfig: NextConfig = {
   turbopack: {
     root: path.resolve(__dirname),
   },
-  cacheComponents: true,
-  partialPrefetching: true,
+  experimental: {
+    optimizePackageImports: [
+      "lucide-react",
+      "recharts",
+      "@zxing/browser",
+      "@zxing/library",
+    ],
+  },
 };
 
 export default nextConfig;

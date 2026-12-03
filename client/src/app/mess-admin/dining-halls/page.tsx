@@ -4,11 +4,24 @@ import React, { useState, useEffect, useRef, useCallback } from "react";
 import dynamic from "next/dynamic";
 import styles from "./diningHalls.module.css";
 import {
+  createCleanHallId,
   DiningHall,
+  DiningHallManager,
   DEFAULT_DINING_HALLS,
   DINING_HALLS_STORAGE_KEY,
+  fetchAndSyncDiningHallsFromServer,
   loadDiningHalls,
+  syncDiningHallsToServer,
 } from "./diningHallsData";
+import {
+  createEmptyManagerDraft,
+  DiningHallFormState,
+  ManagerDraft,
+} from "./ManagerAssignmentFields";
+import {
+  removeHallManagersFromStaff,
+  syncHallManagersToStaff,
+} from "../staff/staffData";
 import DiningHallCard from "./DiningHallCard";
 import PerformanceProfiler from "../../../components/PerformanceProfiler";
 
@@ -32,27 +45,32 @@ export default function DiningHallsPage() {
 
   // Form State & Validation
   const [nameError, setNameError] = useState<string | null>(null);
-  const [formData, setFormData] = useState<{
-    name: string;
-    status: "Active" | "Inactive";
-    capacity: number | "";
-    registered: number | "";
-    staff: number | "";
-    qrCode?: string;
-  }>({
+  const [managerError, setManagerError] = useState<string | null>(null);
+  const [formData, setFormData] = useState<DiningHallFormState>({
     name: "",
     status: "Active",
     capacity: "",
     registered: "",
     staff: "",
     qrCode: undefined,
+    managers: [createEmptyManagerDraft()],
   });
 
   const kebabRef = useRef<HTMLDivElement>(null);
 
-  // Load from localStorage on client mount & listen for external changes
+  // Load from localStorage & sync with backend on mount
   useEffect(() => {
-    setHalls(loadDiningHalls());
+    let active = true;
+
+    const init = async () => {
+      await Promise.resolve();
+      if (!active) return;
+      setHalls(loadDiningHalls());
+      const synced = await fetchAndSyncDiningHallsFromServer();
+      if (active) setHalls(synced);
+    };
+
+    void init();
 
     const handleSync = () => {
       setHalls(loadDiningHalls());
@@ -61,12 +79,13 @@ export default function DiningHallsPage() {
     window.addEventListener("diningHallsUpdated", handleSync);
     window.addEventListener("storage", handleSync);
     return () => {
+      active = false;
       window.removeEventListener("diningHallsUpdated", handleSync);
       window.removeEventListener("storage", handleSync);
     };
   }, []);
 
-  // Save changes to localStorage and notify other tabs/components
+  // Save changes to localStorage, notify other views, and sync to server
   const persistHalls = useCallback((updatedList: DiningHall[]) => {
     setHalls(updatedList);
     try {
@@ -75,6 +94,7 @@ export default function DiningHallsPage() {
     } catch {
       // ignore storage error
     }
+    void syncDiningHallsToServer(updatedList);
   }, []);
 
   // Close kebab menu on outside click or Escape
@@ -142,8 +162,10 @@ export default function DiningHallsPage() {
       registered: "",
       staff: "",
       qrCode: undefined,
+      managers: [createEmptyManagerDraft()],
     });
     setNameError(null);
+    setManagerError(null);
     setOpenKebabId(null);
     setIsCreateModalOpen(true);
   }, []);
@@ -158,8 +180,18 @@ export default function DiningHallsPage() {
       registered: hall.registered,
       staff: hall.staff,
       qrCode: hall.qrCode,
+      managers:
+        hall.managers && hall.managers.length > 0
+          ? hall.managers.map((m) => ({
+            uid: m.uid,
+            name: m.name,
+            phone: m.phone,
+            salary: m.salary,
+          }))
+          : [createEmptyManagerDraft()],
     });
     setNameError(null);
+    setManagerError(null);
     setOpenKebabId(null);
   }, []);
 
@@ -192,7 +224,45 @@ export default function DiningHallsPage() {
     [halls, persistHalls]
   );
 
-  // Submit Create with Uniqueness Validation
+  const validateManagers = useCallback(
+    (drafts: ManagerDraft[]): DiningHallManager[] | null => {
+      if (!drafts || drafts.length === 0) {
+        setManagerError("Please assign at least one Mess Manager.");
+        return null;
+      }
+
+      const seenUids = new Set<string>();
+      const cleaned: DiningHallManager[] = [];
+
+      for (let i = 0; i < drafts.length; i++) {
+        const m = drafts[i];
+        const uid = m.uid.trim();
+        const name = m.name.trim();
+        const phone = m.phone.trim();
+        const salary = Number(m.salary);
+
+        if (!name || !uid || !phone || !Number.isFinite(salary) || salary < 0 || m.salary === "") {
+          setManagerError(
+            `Manager #${i + 1}: Name, UID, Phone Number, and valid Salary are required.`
+          );
+          return null;
+        }
+        const uidKey = uid.toLowerCase();
+        if (seenUids.has(uidKey)) {
+          setManagerError(`Duplicate Manager UID "${uid}". Each manager must have a unique UID.`);
+          return null;
+        }
+        seenUids.add(uidKey);
+        cleaned.push({ uid, name, phone, salary });
+      }
+
+      setManagerError(null);
+      return cleaned;
+    },
+    []
+  );
+
+  // Submit Create with Uniqueness & Manager Validation
   const handleCreateSubmit = useCallback(
     (e: React.FormEvent) => {
       e.preventDefault();
@@ -204,23 +274,28 @@ export default function DiningHallsPage() {
         return;
       }
 
+      const validatedManagers = validateManagers(formData.managers);
+      if (!validatedManagers) return;
+
       const newHall: DiningHall = {
-        id: `dh-${Date.now()}`,
+        id: createCleanHallId(trimmedName, halls),
         name: trimmedName,
         status: formData.status,
         capacity: Number(formData.capacity) || 0,
         registered: Number(formData.registered) || 0,
         staff: Number(formData.staff) || 0,
         qrCode: formData.qrCode,
+        managers: validatedManagers,
       };
 
       persistHalls([...halls, newHall]);
+      syncHallManagersToStaff(trimmedName, validatedManagers);
       setIsCreateModalOpen(false);
     },
-    [formData, checkIsNameUnique, halls, persistHalls]
+    [formData, checkIsNameUnique, validateManagers, halls, persistHalls]
   );
 
-  // Submit Edit with Uniqueness Validation
+  // Submit Edit with Uniqueness & Manager Validation
   const handleEditSubmit = useCallback(
     (e: React.FormEvent) => {
       e.preventDefault();
@@ -233,6 +308,9 @@ export default function DiningHallsPage() {
         return;
       }
 
+      const validatedManagers = validateManagers(formData.managers);
+      if (!validatedManagers) return;
+
       const updated = halls.map((hall) => {
         if (hall.id === editingHall.id) {
           return {
@@ -243,15 +321,17 @@ export default function DiningHallsPage() {
             registered: Number(formData.registered) || 0,
             staff: Number(formData.staff) || 0,
             qrCode: formData.qrCode,
+            managers: validatedManagers,
           };
         }
         return hall;
       });
 
       persistHalls(updated);
+      syncHallManagersToStaff(trimmedName, validatedManagers, editingHall.name);
       setEditingHall(null);
     },
-    [editingHall, formData, checkIsNameUnique, halls, persistHalls]
+    [editingHall, formData, checkIsNameUnique, validateManagers, halls, persistHalls]
   );
 
   // Confirm Delete
@@ -259,6 +339,7 @@ export default function DiningHallsPage() {
     if (!deletingHall) return;
     const updated = halls.filter((hall) => hall.id !== deletingHall.id);
     persistHalls(updated);
+    removeHallManagersFromStaff(deletingHall.name);
     setDeletingHall(null);
   }, [deletingHall, halls, persistHalls]);
 
@@ -307,6 +388,7 @@ export default function DiningHallsPage() {
           <CreateHallModal
             formData={formData}
             nameError={nameError}
+            managerError={managerError}
             onNameChange={(val) => handleNameChange(val)}
             setFormData={setFormData}
             onClose={() => setIsCreateModalOpen(false)}
@@ -319,6 +401,7 @@ export default function DiningHallsPage() {
             editingHall={editingHall}
             formData={formData}
             nameError={nameError}
+            managerError={managerError}
             onNameChange={(val) => handleNameChange(val, editingHall.id)}
             setFormData={setFormData}
             onClose={() => setEditingHall(null)}

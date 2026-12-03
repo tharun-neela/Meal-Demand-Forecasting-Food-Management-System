@@ -3,28 +3,14 @@
 import React, { useRef } from "react";
 import styles from "./diningHalls.module.css";
 import QRCodeDisplay from "./QRCodeDisplay";
+import ManagerAssignmentFields, { DiningHallFormState } from "./ManagerAssignmentFields";
 
 interface CreateHallModalProps {
-  formData: {
-    name: string;
-    status: "Active" | "Inactive";
-    capacity: number | "";
-    registered: number | "";
-    staff: number | "";
-    qrCode?: string;
-  };
+  formData: DiningHallFormState;
   nameError: string | null;
+  managerError: string | null;
   onNameChange: (val: string) => void;
-  setFormData: React.Dispatch<
-    React.SetStateAction<{
-      name: string;
-      status: "Active" | "Inactive";
-      capacity: number | "";
-      registered: number | "";
-      staff: number | "";
-      qrCode?: string;
-    }>
-  >;
+  setFormData: React.Dispatch<React.SetStateAction<DiningHallFormState>>;
   onClose: () => void;
   onSubmit: (e: React.FormEvent) => void;
 }
@@ -32,6 +18,7 @@ interface CreateHallModalProps {
 export default function CreateHallModal({
   formData,
   nameError,
+  managerError,
   onNameChange,
   setFormData,
   onClose,
@@ -185,6 +172,13 @@ export default function CreateHallModal({
               className={styles.formInput}
             />
           </div>
+
+          {/* Assign One or More Mess Managers */}
+          <ManagerAssignmentFields
+            managers={formData.managers}
+            onChange={(next) => setFormData((prev) => ({ ...prev, managers: next }))}
+            error={managerError}
+          />
 
           {/* Mess QR Code Upload Section */}
           <div className={styles.formGroup}>

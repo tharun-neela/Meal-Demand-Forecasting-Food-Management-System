@@ -153,79 +153,99 @@ function QRCodeDisplayComponent({ hall, size = 68, className }: QRCodeDisplayPro
 const QRCodeDisplay = React.memo(QRCodeDisplayComponent);
 export default QRCodeDisplay;
 
-// Helper to download the QR code as PNG image
-export function downloadQRCodeImage(hall: DiningHall) {
+// Helper to download the QR code as crisp high-DPI PNG image
+export function downloadQRCodeImage(
+  hall: DiningHall,
+  mode: "poster" | "raw" = "poster"
+) {
   if (typeof window === "undefined") return;
 
+  const safeSlug = hall.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "mess";
+
+  // Direct raw download for uploaded custom QR image if requested
+  if (mode === "raw" && hall.qrCode) {
+    const link = document.createElement("a");
+    link.download = `${safeSlug}-qr-raw.png`;
+    link.href = hall.qrCode;
+    link.click();
+    return;
+  }
+
   const canvas = document.createElement("canvas");
-  const canvasSize = 400;
+  const isRaw = mode === "raw";
+  const canvasSize = 800;
   canvas.width = canvasSize;
-  canvas.height = canvasSize + 80; // Extra room for hall name banner
+  canvas.height = isRaw ? canvasSize : canvasSize + 130;
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
 
-  // Background
+  ctx.imageSmoothingEnabled = false;
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  // If custom uploaded image
+  const finishDownload = () => {
+    const link = document.createElement("a");
+    link.download = `${safeSlug}-qr${isRaw ? "-raw" : ""}.png`;
+    link.href = canvas.toDataURL("image/png");
+    link.click();
+  };
+
   if (hall.qrCode) {
     const img = new Image();
     img.crossOrigin = "anonymous";
     img.onload = () => {
-      ctx.drawImage(img, 40, 30, canvasSize - 80, canvasSize - 80);
+      const pad = isRaw ? 48 : 72;
+      const qrBox = canvasSize - pad * 2;
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(img, pad, isRaw ? pad : 56, qrBox, qrBox);
 
-      // Label below
-      ctx.fillStyle = "#0f172a";
-      ctx.font = "bold 22px system-ui, -apple-system, sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText(hall.name, canvasSize / 2, canvasSize - 10);
+      if (!isRaw) {
+        ctx.fillStyle = "#0f172a";
+        ctx.font = "bold 38px system-ui, -apple-system, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(hall.name, canvasSize / 2, canvasSize + 24);
 
-      ctx.fillStyle = "#64748b";
-      ctx.font = "14px system-ui, -apple-system, sans-serif";
-      ctx.fillText("Student Meal Attendance QR Code", canvasSize / 2, canvasSize + 22);
+        ctx.fillStyle = "#64748b";
+        ctx.font = "600 22px system-ui, -apple-system, sans-serif";
+        ctx.fillText("Official Mess Entrance Attendance QR Code", canvasSize / 2, canvasSize + 66);
+      }
 
-      const link = document.createElement("a");
-      link.download = `${hall.name.toLowerCase().replace(/\s+/g, "-")}-qr.png`;
-      link.href = canvas.toDataURL("image/png");
-      link.click();
+      finishDownload();
     };
     img.src = hall.qrCode;
     return;
   }
 
-  // Draw SVG Matrix onto Canvas
+  // Draw crisp vector SVG Matrix onto high-DPI Canvas
   const matrix = generateQRMatrix(hall.id + "-" + hall.name);
-  const padding = 40;
+  const padding = isRaw ? 64 : 80;
   const qrSize = canvasSize - padding * 2;
-  const cellSize = qrSize / 29; // 29 modules with quiet zone
+  const cellSize = qrSize / 29;
 
   ctx.fillStyle = "#0f172a";
   for (let r = 0; r < 25; r++) {
     for (let c = 0; c < 25; c++) {
       if (matrix[r][c]) {
         ctx.fillRect(
-          padding + (c + 2) * cellSize,
-          padding + (r + 2) * cellSize,
-          cellSize + 0.5,
-          cellSize + 0.5
+          Math.floor(padding + (c + 2) * cellSize),
+          Math.floor((isRaw ? padding : 56) + (r + 2) * cellSize),
+          Math.ceil(cellSize),
+          Math.ceil(cellSize)
         );
       }
     }
   }
 
-  // Label below
-  ctx.fillStyle = "#0f172a";
-  ctx.font = "bold 22px system-ui, -apple-system, sans-serif";
-  ctx.textAlign = "center";
-  ctx.fillText(hall.name, canvasSize / 2, canvasSize + 20);
+  if (!isRaw) {
+    ctx.fillStyle = "#0f172a";
+    ctx.font = "bold 38px system-ui, -apple-system, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(hall.name, canvasSize / 2, canvasSize + 24);
 
-  ctx.fillStyle = "#64748b";
-  ctx.font = "14px system-ui, -apple-system, sans-serif";
-  ctx.fillText("Student Meal Attendance QR Code", canvasSize / 2, canvasSize + 48);
+    ctx.fillStyle = "#64748b";
+    ctx.font = "600 22px system-ui, -apple-system, sans-serif";
+    ctx.fillText("Official Mess Entrance Attendance QR Code", canvasSize / 2, canvasSize + 66);
+  }
 
-  const link = document.createElement("a");
-  link.download = `${hall.name.toLowerCase().replace(/\s+/g, "-")}-qr.png`;
-  link.href = canvas.toDataURL("image/png");
-  link.click();
+  finishDownload();
 }

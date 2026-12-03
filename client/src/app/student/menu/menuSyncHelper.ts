@@ -63,7 +63,10 @@ export function readCachedAdminMenus(): HostelMenuData[] {
 export function persistAdminMenusCache(menus: HostelMenuData[]): void {
   if (typeof window === "undefined") return;
   try {
-    localStorage.setItem(ADMIN_SYNCED_MENUS_STORAGE_KEY, JSON.stringify(menus));
+    const nextJson = JSON.stringify(menus);
+    const prevJson = localStorage.getItem(ADMIN_SYNCED_MENUS_STORAGE_KEY);
+    if (prevJson === nextJson) return;
+    localStorage.setItem(ADMIN_SYNCED_MENUS_STORAGE_KEY, nextJson);
     window.dispatchEvent(new Event("messMenuUpdated"));
   } catch {
     // ignore storage quota errors
@@ -88,19 +91,44 @@ export function upsertSingleHostelInCache(
   return next;
 }
 
-export async function fetchAndSyncMenusFromServer(): Promise<HostelMenuData[]> {
-  try {
-    const res = await fetch(`${getApiBaseUrl()}/menus`, { cache: "no-store" });
-    if (!res.ok) return readCachedAdminMenus();
-    const data = (await res.json()) as Partial<MenusApiResponse>;
-    if (Array.isArray(data.menus)) {
-      persistAdminMenusCache(data.menus);
-      return data.menus;
-    }
-  } catch {
-    // fall back cleanly to localStorage cache if backend is offline
+let inFlightMenusFetch: Promise<HostelMenuData[]> | null = null;
+let lastMenusSyncAt = 0;
+
+if (typeof window !== "undefined") {
+  window.addEventListener("messMenusUpdated", () => {
+    lastMenusSyncAt = 0;
+  });
+}
+
+export async function fetchAndSyncMenusFromServer(force = false): Promise<HostelMenuData[]> {
+  if (!force && inFlightMenusFetch) {
+    return inFlightMenusFetch;
   }
-  return readCachedAdminMenus();
+  const now = Date.now();
+  if (!force && now - lastMenusSyncAt < 30000) {
+    const cached = readCachedAdminMenus();
+    if (cached.length > 0) return cached;
+  }
+
+  inFlightMenusFetch = (async () => {
+    try {
+      const res = await fetch(`${getApiBaseUrl()}/menus`, { cache: "no-store" });
+      if (!res.ok) return readCachedAdminMenus();
+      const data = (await res.json()) as Partial<MenusApiResponse>;
+      if (Array.isArray(data.menus)) {
+        lastMenusSyncAt = Date.now();
+        persistAdminMenusCache(data.menus);
+        return data.menus;
+      }
+    } catch {
+      // fall back cleanly to localStorage cache if backend is offline
+    } finally {
+      inFlightMenusFetch = null;
+    }
+    return readCachedAdminMenus();
+  })();
+
+  return inFlightMenusFetch;
 }
 
 const SHORT_TO_DAY_OF_WEEK: Record<string, DayOfWeek> = {

@@ -85,4 +85,8 @@ const DemandForecastSchema = new Schema<IDemandForecast>(
   { timestamps: true }
 );
 
-export const DemandForecast = mongoose.model<IDemandForecast>('DemandForecast', DemandForecastSchema);
+DemandForecastSchema.index({ hallId: 1, targetDate: -1, mealType: 1 });
+
+export const DemandForecast =
+  mongoose.models.DemandForecast ||
+  mongoose.model<IDemandForecast>('DemandForecast', DemandForecastSchema);

@@ -10,96 +10,90 @@ const LOCAL_POLL_STORAGE_KEY = "lpu_student_meal_polls_v1";
 type MealTypeUpper = "BREAKFAST" | "LUNCH" | "DINNER";
 type VoteChoice = "YES" | "NO";
 
-interface PollSummaryItem {
-  pollYesCount: number;
-  pollNoCount: number;
-  noResponseCount: number;
-  registeredStudents: number;
-}
-
 export default function StudentMealPollCard() {
   const [studentId, setStudentId] = useState("12204918");
   const [hallId, setHallId] = useState("BH-01-M-1");
   const [dayMode, setDayMode] = useState<"today" | "tomorrow">("today");
   const [targetDate, setTargetDate] = useState<Date | null>(null);
   const [myVotes, setMyVotes] = useState<Partial<Record<MealTypeUpper, VoteChoice>>>({});
-  const [summaries, setSummaries] = useState<Partial<Record<MealTypeUpper, PollSummaryItem>>>({});
   const [submittingMeal, setSubmittingMeal] = useState<MealTypeUpper | null>(null);
   const [syncStatus, setSyncStatus] = useState<string>("");
 
   const dateKey = useMemo(() => (targetDate ? formatDateKey(targetDate) : ""), [targetDate]);
 
   useEffect(() => {
-    let resolvedStudent = "12204918";
-    let resolvedHall = "BH-01-M-1";
-    try {
-      const sId = localStorage.getItem("lpu_user_id");
-      const hId = localStorage.getItem("lpu_user_hall_id");
-      if (sId) {
-        setStudentId(sId);
-        resolvedStudent = sId;
+    let active = true;
+
+    const init = async () => {
+      await Promise.resolve();
+      if (!active) return;
+
+      let resolvedStudent = "12204918";
+      let resolvedHall = "BH-01-M-1";
+      try {
+        const sId = localStorage.getItem("lpu_user_id");
+        const hId = localStorage.getItem("lpu_user_hall_id");
+        if (sId) {
+          setStudentId(sId);
+          resolvedStudent = sId;
+        }
+        if (hId) {
+          setHallId(hId);
+          resolvedHall = hId;
+        }
+      } catch {
+        // ignore
       }
-      if (hId) {
-        setHallId(hId);
-        resolvedHall = hId;
-      }
-    } catch {
-      // ignore
-    }
 
-    const now = new Date();
-    const d = new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate() + (dayMode === "tomorrow" ? 1 : 0)
-    );
-    setTargetDate(d);
-    const dk = formatDateKey(d);
-
-    // Load local backup immediately
-    try {
-      const cached = JSON.parse(localStorage.getItem(LOCAL_POLL_STORAGE_KEY) || "{}");
-      if (cached[dk]) setMyVotes(cached[dk]);
-      else setMyVotes({});
-    } catch {
-      setMyVotes({});
-    }
-
-    // Fetch live poll summaries for BREAKFAST, LUNCH, DINNER
-    const loadSummaries = async () => {
-      const meals: MealTypeUpper[] = ["BREAKFAST", "LUNCH", "DINNER"];
-      const nextSummaries: Partial<Record<MealTypeUpper, PollSummaryItem>> = {};
-      let mergedVotes: Partial<Record<MealTypeUpper, VoteChoice>> = {};
-
-      await Promise.all(
-        meals.map(async (m) => {
-          try {
-            const res = await fetch(
-              `${API_BASE}/polls/summary?hallId=${encodeURIComponent(
-                resolvedHall
-              )}&targetDate=${encodeURIComponent(dk)}&mealType=${m}&studentId=${encodeURIComponent(
-                resolvedStudent
-              )}`
-            );
-            const json = await res.json();
-            if (json.success && json.data) {
-              nextSummaries[m] = json.data;
-            }
-            if (json.myVotes) {
-              mergedVotes = { ...mergedVotes, ...json.myVotes };
-            }
-          } catch {
-            // Backend offline graceful degrade
-          }
-        })
+      const now = new Date();
+      const d = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate() + (dayMode === "tomorrow" ? 1 : 0)
       );
+      setTargetDate(d);
+      const dk = formatDateKey(d);
+      const cacheKey = `${resolvedStudent}_${dk}`;
 
-      if (Object.keys(nextSummaries).length > 0) setSummaries(nextSummaries);
-      if (Object.keys(mergedVotes).length > 0) {
-        setMyVotes((prev) => ({ ...prev, ...mergedVotes }));
+      // Load student-scoped cached locked votes immediately
+      try {
+        const cached = JSON.parse(localStorage.getItem(LOCAL_POLL_STORAGE_KEY) || "{}");
+        if (cached[cacheKey]) setMyVotes(cached[cacheKey]);
+        else setMyVotes({});
+      } catch {
+        setMyVotes({});
+      }
+
+      // Fetch authoritative locked votes for this student from MongoDB
+      try {
+        const res = await fetch(
+          `${API_BASE}/polls/summary?hallId=${encodeURIComponent(
+            resolvedHall
+          )}&targetDate=${encodeURIComponent(dk)}&mealType=LUNCH&studentId=${encodeURIComponent(
+            resolvedStudent
+          )}`
+        );
+        const json = await res.json();
+        if (active && res.ok && json.success && json.myVotes && typeof json.myVotes === "object") {
+          const serverVotes = json.myVotes as Partial<Record<MealTypeUpper, VoteChoice>>;
+          setMyVotes(serverVotes);
+          try {
+            const cached = JSON.parse(localStorage.getItem(LOCAL_POLL_STORAGE_KEY) || "{}");
+            cached[cacheKey] = serverVotes;
+            localStorage.setItem(LOCAL_POLL_STORAGE_KEY, JSON.stringify(cached));
+          } catch {
+            // ignore
+          }
+        }
+      } catch {
+        // Backend offline graceful degrade
       }
     };
-    void loadSummaries();
+
+    void init();
+    return () => {
+      active = false;
+    };
   }, [dayMode]);
 
   const menuInfo = useMemo(() => {
@@ -109,13 +103,16 @@ export default function StudentMealPollCard() {
 
   const handleVote = useCallback(
     async (mealType: MealTypeUpper, choice: VoteChoice) => {
-      if (!dateKey) return;
+      // Once selected, poll option is locked and cannot be changed or unselected
+      if (!dateKey || myVotes[mealType] || submittingMeal === mealType) return;
+
+      const cacheKey = `${studentId}_${dateKey}`;
       setSubmittingMeal(mealType);
       setMyVotes((prev) => ({ ...prev, [mealType]: choice }));
 
       try {
         const cached = JSON.parse(localStorage.getItem(LOCAL_POLL_STORAGE_KEY) || "{}");
-        cached[dateKey] = { ...(cached[dateKey] || {}), [mealType]: choice };
+        cached[cacheKey] = { ...(cached[cacheKey] || {}), [mealType]: choice };
         localStorage.setItem(LOCAL_POLL_STORAGE_KEY, JSON.stringify(cached));
       } catch {
         // ignore
@@ -134,18 +131,30 @@ export default function StudentMealPollCard() {
           }),
         });
         const json = await res.json();
-        if (json.success && json.summary) {
-          setSummaries((prev) => ({ ...prev, [mealType]: json.summary }));
-          setSyncStatus("Synced with ML Demand Forecast");
+        if (res.status === 409 && json.vote?.choice) {
+          const lockedChoice = json.vote.choice as VoteChoice;
+          setMyVotes((prev) => ({ ...prev, [mealType]: lockedChoice }));
+          try {
+            const cached = JSON.parse(localStorage.getItem(LOCAL_POLL_STORAGE_KEY) || "{}");
+            cached[cacheKey] = { ...(cached[cacheKey] || {}), [mealType]: lockedChoice };
+            localStorage.setItem(LOCAL_POLL_STORAGE_KEY, JSON.stringify(cached));
+          } catch {
+            // ignore
+          }
+          setSyncStatus("Response already locked");
+          setTimeout(() => setSyncStatus(""), 3000);
+        } else if (res.ok && json.success) {
+          setSyncStatus("Response recorded");
           setTimeout(() => setSyncStatus(""), 3000);
         }
       } catch {
-        setSyncStatus("Saved locally (API offline)");
+        setSyncStatus("Saved locally");
+        setTimeout(() => setSyncStatus(""), 3000);
       } finally {
         setSubmittingMeal(null);
       }
     },
-    [dateKey, studentId, hallId]
+    [dateKey, studentId, hallId, myVotes, submittingMeal]
   );
 
   const mealCards: { id: MealTypeUpper; key: "breakfast" | "lunch" | "dinner"; label: string }[] = [
@@ -158,11 +167,7 @@ export default function StudentMealPollCard() {
     <section className={styles.pollCard} aria-label="Student Meal Attendance Poll">
       <div className={styles.pollHeader}>
         <div className={styles.pollTitleBlock}>
-          <span className={styles.pollSub}>SMART DEMAND FORECASTING POLL</span>
           <h3 className={styles.pollTitle}>Are You Dining With Us?</h3>
-          <p className={styles.pollSubtitle}>
-            Your response feeds directly into our AI kitchen prep model to eliminate food waste.
-          </p>
         </div>
 
         <div className={styles.pollControlsRight}>
@@ -199,56 +204,55 @@ export default function StudentMealPollCard() {
         {mealCards.map((mc) => {
           const mealData = menuInfo?.dayMenu.meals[mc.key];
           const myChoice = myVotes[mc.id];
-          const sum = summaries[mc.id];
+          const isLocked = Boolean(myChoice);
           const isSaving = submittingMeal === mc.id;
 
           return (
             <div key={mc.id} className={styles.mealPollBox}>
-              <div>
-                <div className={styles.mealTop}>
-                  <span className={styles.mealName}>{mc.label}</span>
-                  <span className={styles.mealTiming}>{mealData?.timing || ""}</span>
-                </div>
-                <p className={styles.mealHighlight}>
-                  {mealData?.highlight || "Scheduled Mess Thali"}
-                </p>
+              <div className={styles.mealTop}>
+                <span className={styles.mealName}>{mc.label}</span>
+                <span className={styles.mealTiming}>{mealData?.timing || ""}</span>
               </div>
 
               <div className={styles.pollActionsRow}>
                 <button
                   type="button"
-                  disabled={isSaving}
+                  disabled={isSaving || isLocked}
                   onClick={() => void handleVote(mc.id, "YES")}
                   className={`${styles.voteBtn} ${
-                    myChoice === "YES" ? styles.voteBtnYesActive : ""
+                    myChoice === "YES"
+                      ? styles.voteBtnYesActive
+                      : isLocked
+                      ? styles.voteBtnLockedDim
+                      : ""
                   }`}
                 >
                   ✓ Going
                 </button>
                 <button
                   type="button"
-                  disabled={isSaving}
+                  disabled={isSaving || isLocked}
                   onClick={() => void handleVote(mc.id, "NO")}
                   className={`${styles.voteBtn} ${
-                    myChoice === "NO" ? styles.voteBtnNoActive : ""
+                    myChoice === "NO"
+                      ? styles.voteBtnNoActive
+                      : isLocked
+                      ? styles.voteBtnLockedDim
+                      : ""
                   }`}
                 >
                   ✕ Skipping
                 </button>
               </div>
 
-              <div className={styles.pollCountFooter}>
-                <span>
-                  {sum
-                    ? `Hall Going: ${sum.pollYesCount} • Skipping: ${sum.pollNoCount}`
-                    : "Click to confirm attendance"}
-                </span>
-                {myChoice && (
+              {myChoice && (
+                <div className={styles.pollCountFooter}>
+                  <span style={{ color: "#64748b" }}>Response locked</span>
                   <strong style={{ color: myChoice === "YES" ? "#047857" : "#b91c1c" }}>
-                    {myChoice === "YES" ? "Confirmed" : "Skipped"}
+                    {myChoice === "YES" ? "Going" : "Skipping"}
                   </strong>
-                )}
-              </div>
+                </div>
+              )}
             </div>
           );
         })}

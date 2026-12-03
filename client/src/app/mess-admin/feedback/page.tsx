@@ -8,11 +8,17 @@ import {
   FeedbackStatus,
   loadFeedbacks,
   saveFeedbacks,
+  fetchFeedbacksFromDb,
+  updateFeedbackInDb,
   FEEDBACK_STORAGE_KEY,
 } from "./feedbackData";
-import { loadDiningHalls } from "../dining-halls/diningHallsData";
+import {
+  loadDiningHalls,
+  fetchAndSyncDiningHallsFromServer,
+} from "../dining-halls/diningHallsData";
 import { FeedbackCard } from "./FeedbackCard";
 import PerformanceProfiler from "@/components/PerformanceProfiler";
+import { useRealtimeSync } from "../../../lib/realtimeSync";
 
 const FeedbackDetailsModal = dynamic(() => import("./FeedbackDetailsModal"), {
   ssr: false,
@@ -41,11 +47,41 @@ export default function FeedbackPage() {
     mode: "view",
   });
 
+  const refreshFeedbackData = useCallback(async () => {
+    try {
+      const dbFeedbacks = await fetchFeedbacksFromDb();
+      setFeedbacks(dbFeedbacks);
+      saveFeedbacks(dbFeedbacks);
+    } catch {
+      setFeedbacks(loadFeedbacks());
+    }
+    try {
+      const halls = await fetchAndSyncDiningHallsFromServer();
+      if (halls.length > 0) {
+        setDiningHalls(halls.map((h) => ({ id: h.id, name: h.name })));
+      }
+    } catch {
+      const halls = loadDiningHalls();
+      setDiningHalls(halls.map((h) => ({ id: h.id, name: h.name })));
+    }
+  }, []);
+
+  useRealtimeSync(["feedbacks", "diningHalls", "students"], () => {
+    void refreshFeedbackData();
+  });
+
   // Load feedbacks & dining halls on mount
   useEffect(() => {
-    setFeedbacks(loadFeedbacks());
-    const halls = loadDiningHalls();
-    setDiningHalls(halls.map((h) => ({ id: h.id, name: h.name })));
+    let active = true;
+    const init = async () => {
+      await Promise.resolve();
+      if (!active) return;
+      const halls = loadDiningHalls();
+      setDiningHalls(halls.map((h) => ({ id: h.id, name: h.name })));
+      setFeedbacks(loadFeedbacks());
+      await refreshFeedbackData();
+    };
+    void init();
 
     // Cross-tab sync for real-time student submissions
     const handleStorageChange = (e: StorageEvent) => {
@@ -54,14 +90,11 @@ export default function FeedbackPage() {
       }
     };
     window.addEventListener("storage", handleStorageChange);
-    return () => window.removeEventListener("storage", handleStorageChange);
-  }, []);
-
-  // Update feedbacks helper with persistence
-  const updateFeedbacksList = useCallback((updatedList: StudentFeedback[]) => {
-    setFeedbacks(updatedList);
-    saveFeedbacks(updatedList);
-  }, []);
+    return () => {
+      active = false;
+      window.removeEventListener("storage", handleStorageChange);
+    };
+  }, [refreshFeedbackData]);
 
   // Handlers
   const handleStatusChange = useCallback(
@@ -73,18 +106,25 @@ export default function FeedbackPage() {
         saveFeedbacks(updated);
         return updated;
       });
+      void updateFeedbackInDb(id, { status: newStatus }).catch(() => {});
     },
     []
   );
 
   const handleToggleFlag = useCallback((id: string) => {
+    let nextFlaggedValue = false;
     setFeedbacks((prev) => {
-      const updated = prev.map((item) =>
-        item.id === id ? { ...item, isFlagged: !item.isFlagged } : item
-      );
+      const updated = prev.map((item) => {
+        if (item.id === id) {
+          nextFlaggedValue = !item.isFlagged;
+          return { ...item, isFlagged: nextFlaggedValue };
+        }
+        return item;
+      });
       saveFeedbacks(updated);
       return updated;
     });
+    void updateFeedbackInDb(id, { isFlagged: nextFlaggedValue }).catch(() => {});
   }, []);
 
   const handleOpenReply = useCallback((feedback: StudentFeedback) => {
@@ -109,12 +149,12 @@ export default function FeedbackPage() {
 
   const handleSubmitReply = useCallback(
     (feedbackId: string, replyText: string, newStatus: FeedbackStatus) => {
+      const now = new Date();
+      const timeStr = `Today, ${now.toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+      })}`;
       setFeedbacks((prev) => {
-        const now = new Date();
-        const timeStr = `Today, ${now.toLocaleTimeString([], {
-          hour: "2-digit",
-          minute: "2-digit",
-        })}`;
         const updated = prev.map((item) =>
           item.id === feedbackId
             ? {
@@ -128,6 +168,11 @@ export default function FeedbackPage() {
         saveFeedbacks(updated);
         return updated;
       });
+      void updateFeedbackInDb(feedbackId, {
+        adminReply: replyText,
+        repliedAt: timeStr,
+        status: newStatus,
+      }).catch(() => {});
     },
     []
   );

@@ -123,11 +123,6 @@ export default function MessManagerForecastPage() {
   const [dayType, setDayType] = useState("REGULAR");
   const [weather, setWeather] = useState("CLEAR");
 
-  const [mlHealth, setMlHealth] = useState<{ online: boolean; modelTrained: boolean }>({
-    online: false,
-    modelTrained: false,
-  });
-
   // Forecast & Training state
   const [forecastData, setForecastData] = useState<ForecastResponseData | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -151,14 +146,7 @@ export default function MessManagerForecastPage() {
 
   const loadHealthAndAnalytics = useCallback(async () => {
     try {
-      const [hRes, eRes] = await Promise.all([
-        fetch(`${API_BASE}/ml/health`),
-        fetch(`${API_BASE}/forecasts/mape-report`),
-      ]);
-      const hJson = await hRes.json();
-      if (hJson.success) {
-        setMlHealth({ online: Boolean(hJson.online), modelTrained: Boolean(hJson.modelTrained) });
-      }
+      const eRes = await fetch(`${API_BASE}/forecasts/mape-report`);
       const eJson = await eRes.json();
       if (eJson.success) {
         setEvalReport(eJson);
@@ -169,17 +157,29 @@ export default function MessManagerForecastPage() {
   }, []);
 
   useEffect(() => {
-    const todayIso = new Date().toISOString().split("T")[0];
-    setTargetDate(todayIso);
+    let active = true;
 
-    try {
-      const storedHall = localStorage.getItem("lpu_user_hall_id");
-      if (storedHall) setHallId(storedHall);
-    } catch {
-      // ignore
-    }
+    const init = async () => {
+      await Promise.resolve();
+      if (!active) return;
 
-    void loadHealthAndAnalytics();
+      const todayIso = new Date().toISOString().split("T")[0];
+      setTargetDate(todayIso);
+
+      try {
+        const storedHall = localStorage.getItem("lpu_user_hall_id");
+        if (storedHall) setHallId(storedHall);
+      } catch {
+        // ignore
+      }
+
+      void loadHealthAndAnalytics();
+    };
+
+    void init();
+    return () => {
+      active = false;
+    };
   }, [loadHealthAndAnalytics]);
 
   // Extract dishes for current Date + Meal from menuData.ts
@@ -255,7 +255,7 @@ export default function MessManagerForecastPage() {
         throw new Error(data.message || "Retraining failed");
       }
       setTrainMetricsBanner(
-        `Retrained ${data.modelBackend} on ${data.trainedSamples} historical meals (${data.dishCount} dishes) • CV MAE: ${data.cvMae} heads • CV RMSE: ${data.cvRmse} • CV MAPE: ${data.cvMapePct}%`
+        `Forecast calibrated on ${data.trainedSamples} historical meals (${data.dishCount} dishes) • Avg variance: ±${data.cvMae} heads (${data.cvMapePct}% error)`
       );
       void loadHealthAndAnalytics();
     } catch (err: unknown) {
@@ -313,29 +313,6 @@ export default function MessManagerForecastPage() {
 
   return (
     <div className={styles.forecastContainer}>
-      {/* Page Header */}
-      <div className={styles.pageHeader}>
-        <div>
-          <h1 className={styles.pageTitle}>ML Meal Demand Forecasting &amp; Food-Waste Analytics</h1>
-          <p className={styles.pageSubtitle}>
-            6-Stage closed-loop XGBoost forecasting pipeline connecting student attendance polls,
-            live menu feedback, 90th-percentile safety margins, EWMA dish prep guidance, and MAPE
-            waste alerts.
-          </p>
-        </div>
-
-        <div className={styles.statusBadgesGroup}>
-          <span className={mlHealth.online ? styles.mlBadgeOnline : styles.mlBadgeFallback}>
-            {mlHealth.online
-              ? `Python ML Service Online (${mlHealth.modelTrained ? "Model Trained" : "Ready"})`
-              : "Python ML Offline (Local Fallback Active)"}
-          </span>
-          {evalReport?.storageSource && (
-            <span className={styles.pillGray}>Store: {evalReport.storageSource}</span>
-          )}
-        </div>
-      </div>
-
       {forecastError && <div className={styles.alertBannerRed}>{forecastError}</div>}
       {trainMetricsBanner && (
         <div
@@ -357,7 +334,7 @@ export default function MessManagerForecastPage() {
       <section className={styles.panelCard} aria-label="Forecast and Kitchen Prep Generator">
         <div className={styles.panelHeader}>
           <div>
-            <span className={styles.panelTag}>STAGES 1 – 4 • INFERENCE &amp; DISH PREP PLAN</span>
+            <span className={styles.panelTag}>DEMAND &amp; DISH PREP PLAN</span>
             <h2 className={styles.panelTitle}>Generate Headcount Forecast &amp; Kitchen Prep Plan</h2>
           </div>
 
@@ -368,7 +345,7 @@ export default function MessManagerForecastPage() {
               disabled={isRetraining}
               className={styles.btnDark}
             >
-              {isRetraining ? "Training XGBoost..." : "⟳ Retrain ML Model"}
+              {isRetraining ? "Updating Model..." : "⟳ Retrain Forecast"}
             </button>
             <button
               type="button"
@@ -376,7 +353,7 @@ export default function MessManagerForecastPage() {
               disabled={isGenerating || !targetDate}
               className={styles.btnPrimary}
             >
-              {isGenerating ? "Predicting..." : "⚡ Generate ML Forecast"}
+              {isGenerating ? "Predicting..." : "⚡ Generate Forecast"}
             </button>
           </div>
         </div>
@@ -411,7 +388,11 @@ export default function MessManagerForecastPage() {
             <label className={styles.fieldLabel}>Meal Type</label>
             <select
               value={mealType}
-              onChange={(e) => setMealType(e.target.value as any)}
+              onChange={(e) =>
+                setMealType(
+                  e.target.value as "BREAKFAST" | "LUNCH" | "SNACKS" | "DINNER"
+                )
+              }
               className={styles.fieldSelect}
             >
               <option value="BREAKFAST">BREAKFAST</option>
@@ -522,14 +503,14 @@ export default function MessManagerForecastPage() {
 
             <div>
               <h3 style={{ fontSize: "0.92rem", margin: "0 0 0.65rem 0", color: "#0f172a" }}>
-                Per-Dish Kitchen Prep Plan (Stages 3 &amp; 4 EWMA Guidance)
+                Per-Dish Kitchen Prep Plan
               </h3>
               <div className={styles.tableWrapper}>
                 <table className={styles.dataTable}>
                   <thead>
                     <tr>
                       <th>Dish Name (From Menu)</th>
-                      <th>EWMA kg / Head</th>
+                      <th>Avg Qty / Head</th>
                       <th>Safety Buffer</th>
                       <th>Predicted Food To Prep</th>
                       <th>Avg Plate Waste</th>
@@ -577,9 +558,9 @@ export default function MessManagerForecastPage() {
       <section className={styles.panelCard} aria-label="Post-Meal Actuals Entry">
         <div className={styles.panelHeader}>
           <div>
-            <span className={styles.panelTag}>STAGE 5 &amp; 6 FEEDBACK CAPTURE</span>
+            <span className={styles.panelTag}>POST-MEAL ACTUALS ENTRY</span>
             <h2 className={styles.panelTitle}>
-              Log Post-Meal Gate Scan &amp; Kitchen Actuals ({hallId} • {mealType})
+              Log Post-Meal Gate Scan &amp; Kitchen Actuals ({mealType})
             </h2>
           </div>
           {actualsSuccessMsg && <span className={styles.pillGreen}>✓ {actualsSuccessMsg}</span>}
@@ -728,24 +709,24 @@ export default function MessManagerForecastPage() {
           <div style={{ display: "flex", justifyContent: "flex-end" }}>
             <button type="submit" disabled={isSubmittingActuals} className={styles.btnPrimary}>
               {isSubmittingActuals
-                ? "Saving Actuals & Running Stage 6..."
-                : "Save Actuals to History & Update Stage 5/6"}
+                ? "Saving Actuals..."
+                : "Save Actuals to History"}
             </button>
           </div>
         </form>
       </section>
 
-      {/* PANEL 3: STAGE 5 FORECAST ACCURACY & MAPE ANALYTICS */}
+      {/* PANEL 3: FORECAST ACCURACY & MAPE ANALYTICS */}
       {evalReport && (
         <section className={styles.panelCard} aria-label="Forecast Accuracy MAPE Analytics">
           <div className={styles.panelHeader}>
             <div>
-              <span className={styles.panelTag}>STAGE 5 • PREDICTED (BEFORE MARGIN) VS ACTUAL SCANS</span>
+              <span className={styles.panelTag}>PREDICTED VS ACTUAL SCANS</span>
               <h2 className={styles.panelTitle}>Forecast Accuracy (MAPE) &amp; Worst 5 Meals Audit</h2>
             </div>
             <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
               <span className={styles.pillGray}>
-                Evaluator: {evalReport.evaluatorSource} ({evalReport.totalRecordsEvaluated} meals)
+                {evalReport.totalRecordsEvaluated} meals evaluated
               </span>
               <div className={styles.tabGroup}>
                 <button
@@ -867,7 +848,7 @@ export default function MessManagerForecastPage() {
         <section className={styles.panelCard} aria-label="Waste Analysis and Taste Signals">
           <div className={styles.panelHeader}>
             <div>
-              <span className={styles.panelTag}>STAGE 6 • CLOSED-LOOP FEEDBACK SIGNALS</span>
+              <span className={styles.panelTag}>WASTE &amp; TASTE ANALYSIS</span>
               <h2 className={styles.panelTitle}>
                 Per-Dish Waste Analysis, Portion Check &amp; Rolling Taste Signals
               </h2>
@@ -886,7 +867,7 @@ export default function MessManagerForecastPage() {
 
           <div>
             <h3 style={{ fontSize: "0.9rem", margin: "0 0 0.65rem 0", color: "#0f172a" }}>
-              Rolling 5–6 Meal Dish Taste Signals (Feeds Back Into Stage 2)
+              Rolling 5–6 Meal Dish Taste Signals
             </h3>
             <div className={styles.tasteGrid}>
               {evalReport.tasteSignals.map((ts) => (
@@ -926,7 +907,7 @@ export default function MessManagerForecastPage() {
                     <th>Dish / Date</th>
                     <th>Made / Served / Consumed</th>
                     <th>Excess or Shortage</th>
-                    <th>Portion Check (vs EWMA Norm)</th>
+                    <th>Portion Check (vs Normal)</th>
                   </tr>
                 </thead>
                 <tbody>

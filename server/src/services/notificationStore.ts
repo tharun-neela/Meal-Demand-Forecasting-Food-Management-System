@@ -1,6 +1,3 @@
-import fs from 'fs';
-import path from 'path';
-import mongoose from 'mongoose';
 import {
   Notification,
   NotificationCategory,
@@ -8,9 +5,7 @@ import {
   NotificationSenderRole,
   NotificationTargetAudience,
 } from '../models/Notification';
-
-const FALLBACK_DIR = path.resolve(__dirname, '../../data');
-const FALLBACK_FILE = path.join(FALLBACK_DIR, 'notifications_fallback.json');
+import { ensureMongoConnected } from '../config/requireMongo';
 
 export interface StoredNotification {
   notificationId: string;
@@ -85,15 +80,11 @@ export const INITIAL_NOTIFICATIONS: StoredNotification[] = [
   },
 ];
 
-function isMongoConnected(): boolean {
-  return mongoose.connection.readyState === 1;
-}
-
 export function normalizeHallBlock(raw?: string): string {
   if (!raw) return '';
   const trimmed = raw.trim().toUpperCase();
-  const blockMatch = trimmed.match(/BH-\d{2}/);
-  if (blockMatch) return blockMatch[0];
+  const blockMatch = trimmed.match(/(BH|GH)-?0*(\d+)/);
+  if (blockMatch) return `${blockMatch[1]}-${Number(blockMatch[2])}`;
   return trimmed.replace(/[^A-Z0-9]/g, '');
 }
 
@@ -103,33 +94,6 @@ function isMatchingHall(a?: string, b?: string): boolean {
   const blockA = normalizeHallBlock(a);
   const blockB = normalizeHallBlock(b);
   return Boolean(blockA && blockB && blockA === blockB);
-}
-
-function readFallbackList(): StoredNotification[] {
-  try {
-    if (!fs.existsSync(FALLBACK_FILE)) {
-      fs.mkdirSync(FALLBACK_DIR, { recursive: true });
-      fs.writeFileSync(FALLBACK_FILE, JSON.stringify(INITIAL_NOTIFICATIONS, null, 2), 'utf8');
-      return INITIAL_NOTIFICATIONS.map((n) => ({ ...n }));
-    }
-    const raw = fs.readFileSync(FALLBACK_FILE, 'utf8');
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) {
-      return parsed;
-    }
-  } catch (err) {
-    console.warn('[NotificationStore] Failed reading fallback file, using defaults:', err);
-  }
-  return INITIAL_NOTIFICATIONS.map((n) => ({ ...n }));
-}
-
-function writeFallbackList(list: StoredNotification[]): void {
-  try {
-    fs.mkdirSync(FALLBACK_DIR, { recursive: true });
-    fs.writeFileSync(FALLBACK_FILE, JSON.stringify(list, null, 2), 'utf8');
-  } catch (err) {
-    console.warn('[NotificationStore] Failed writing fallback file:', err);
-  }
 }
 
 function toPlainNotification(doc: any): StoredNotification {
@@ -195,29 +159,13 @@ export async function listNotifications(filters: {
   role?: string;
   hallId?: string;
   userId?: string;
-}): Promise<{ data: StoredNotification[]; source: 'mongodb' | 'fallback' }> {
+}): Promise<{ data: StoredNotification[]; source: 'mongodb' }> {
+  await ensureMongoConnected('list notifications');
   const { role, hallId, userId } = filters;
 
-  if (isMongoConnected()) {
-    try {
-      const docs = await Notification.find({}).sort({ createdAt: -1 }).limit(150).lean();
-      const plain = docs.map(toPlainNotification);
-      if (plain.length > 0) {
-        writeFallbackList(plain);
-        return { data: filterByRoleAndHall(plain, role, hallId, userId), source: 'mongodb' };
-      }
-    } catch (err) {
-      console.warn('[NotificationStore] MongoDB read failed, using fallback store:', err);
-    }
-  }
-
-  const list = readFallbackList().sort((a, b) => {
-    const tA = a.createdAt ? Date.parse(a.createdAt) : 0;
-    const tB = b.createdAt ? Date.parse(b.createdAt) : 0;
-    return tB - tA;
-  });
-
-  return { data: filterByRoleAndHall(list, role, hallId, userId), source: 'fallback' };
+  const docs = await Notification.find({}).sort({ createdAt: -1 }).limit(150).lean();
+  const plain = docs.map(toPlainNotification);
+  return { data: filterByRoleAndHall(plain, role, hallId, userId), source: 'mongodb' };
 }
 
 export interface CreateNotificationInput {
@@ -263,7 +211,8 @@ const ALLOWED_PRIORITIES: ReadonlySet<NotificationPriority> = new Set([
 
 export async function addNotification(
   input: CreateNotificationInput
-): Promise<{ data: StoredNotification; source: 'mongodb' | 'fallback' }> {
+): Promise<{ data: StoredNotification; source: 'mongodb' }> {
+  await ensureMongoConnected('create notification');
   const title = String(input.title || '').trim();
   const body = String(input.body || '').trim();
   const senderRole = input.senderRole;
@@ -288,14 +237,19 @@ export async function addNotification(
     throw new NotificationServiceError(400, 'Invalid targetAudience value.');
   }
 
-  if (senderRole === 'Mess Manager' && targetAudience === 'All Mess Managers') {
+  if (senderRole === 'Mess Manager' && targetAudience !== 'Specific Dining Hall') {
     throw new NotificationServiceError(
       403,
-      'Mess Managers cannot broadcast directly to All Mess Managers.'
+      'Mess Managers can only send notifications to students of their assigned dining hall.'
     );
   }
 
-  const trimmedTargetHallId = input.targetHallId ? String(input.targetHallId).trim() : '';
+  const trimmedTargetHallId =
+    senderRole === 'Mess Manager'
+      ? String(input.senderHallId || input.targetHallId || '').trim()
+      : input.targetHallId
+      ? String(input.targetHallId).trim()
+      : '';
   if (targetAudience === 'Specific Dining Hall' && !trimmedTargetHallId) {
     throw new NotificationServiceError(
       400,
@@ -333,93 +287,39 @@ export async function addNotification(
     updatedAt: now.toISOString(),
   };
 
-  if (isMongoConnected()) {
-    try {
-      const doc = new Notification({
-        notificationId: item.notificationId,
-        title: item.title,
-        body: item.body,
-        category: item.category,
-        priority: item.priority,
-        senderRole: item.senderRole,
-        senderId: item.senderId,
-        senderName: item.senderName,
-        senderHallId: item.senderHallId,
-        targetAudience: item.targetAudience,
-        targetHallId: item.targetHallId,
-        time: item.time,
-        isRead: item.isRead,
-      });
-      const saved = toPlainNotification(await doc.save());
-      const current = readFallbackList().filter((n) => n.notificationId !== saved.notificationId);
-      writeFallbackList([saved, ...current]);
-      return { data: saved, source: 'mongodb' };
-    } catch (err) {
-      console.warn('[NotificationStore] MongoDB save failed, saving to fallback store:', err);
-    }
-  }
-
-  const current = readFallbackList();
-  writeFallbackList([item, ...current]);
-  return { data: item, source: 'fallback' };
+  const doc = new Notification({
+    notificationId: item.notificationId,
+    title: item.title,
+    body: item.body,
+    category: item.category,
+    priority: item.priority,
+    senderRole: item.senderRole,
+    senderId: item.senderId,
+    senderName: item.senderName,
+    senderHallId: item.senderHallId,
+    targetAudience: item.targetAudience,
+    targetHallId: item.targetHallId,
+    time: item.time,
+    isRead: item.isRead,
+  });
+  const saved = toPlainNotification(await doc.save());
+  return { data: saved, source: 'mongodb' };
 }
 
 export async function markNotificationAsRead(
   notificationId: string
 ): Promise<StoredNotification | null> {
-  if (isMongoConnected()) {
-    try {
-      const updated = await Notification.findOneAndUpdate(
-        { notificationId },
-        { isRead: true },
-        { new: true }
-      );
-      if (updated) {
-        const plain = toPlainNotification(updated);
-        const list = readFallbackList().map((n) =>
-          n.notificationId === notificationId ? { ...n, isRead: true } : n
-        );
-        writeFallbackList(list);
-        return plain;
-      }
-    } catch (err) {
-      console.warn('[NotificationStore] MongoDB mark-read failed, updating fallback:', err);
-    }
-  }
-
-  const list = readFallbackList();
-  let found: StoredNotification | null = null;
-  const next = list.map((n) => {
-    if (n.notificationId === notificationId) {
-      found = { ...n, isRead: true, updatedAt: new Date().toISOString() };
-      return found;
-    }
-    return n;
-  });
-
-  if (found) {
-    writeFallbackList(next);
-  }
-  return found;
+  await ensureMongoConnected('mark notification read');
+  const updated = await Notification.findOneAndUpdate(
+    { notificationId },
+    { isRead: true },
+    { new: true }
+  );
+  return updated ? toPlainNotification(updated) : null;
 }
 
 export async function removeNotification(notificationId: string): Promise<boolean> {
-  let deletedFromMongo = false;
-  if (isMongoConnected()) {
-    try {
-      const deleted = await Notification.findOneAndDelete({ notificationId });
-      deletedFromMongo = Boolean(deleted);
-    } catch (err) {
-      console.warn('[NotificationStore] MongoDB delete failed, removing from fallback:', err);
-    }
-  }
-
-  const list = readFallbackList();
-  const next = list.filter((n) => n.notificationId !== notificationId);
-  const deletedFromFallback = next.length !== list.length;
-  if (deletedFromFallback) {
-    writeFallbackList(next);
-  }
-
-  return deletedFromMongo || deletedFromFallback;
+  await ensureMongoConnected('delete notification');
+  const deleted = await Notification.findOneAndDelete({ notificationId });
+  return Boolean(deleted);
 }

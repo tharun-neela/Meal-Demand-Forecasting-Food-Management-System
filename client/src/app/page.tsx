@@ -4,6 +4,8 @@ import { useState, useId, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import styles from "./page.module.css";
+import TurnstileWidget from "../components/TurnstileWidget";
+import FoodCarouselSlider from "../components/FoodCarouselSlider";
 
 type UserRole =
   | "Student"
@@ -19,32 +21,28 @@ const ROLES: UserRole[] = [
   "Mess Administrator",
 ];
 
-const ROLE_DETAILS: Record<UserRole, { placeholder: string; defaultId: string }> = {
+const ROLE_DETAILS: Record<UserRole, { placeholder: string }> = {
   Student: {
-    placeholder: "Enter Student Registration Number",
-    defaultId: "12204918",
+    placeholder: "Enter Student Registration ID",
   },
   "Kitchen Staff": {
     placeholder: "Enter Kitchen Staff ID",
-    defaultId: "KS-304",
   },
   "Mess Manager": {
-    placeholder: "Enter Mess Manager ID (e.g. MM-101)",
-    defaultId: "MM-101",
+    placeholder: "Enter Mess Manager ID",
   },
   "Mess Administrator": {
     placeholder: "Enter Mess Administrator ID",
-    defaultId: "MA-201",
   },
   "Finance Officer": {
     placeholder: "Enter Finance Officer ID",
-    defaultId: "FO-502",
   },
   Administrator: {
-    placeholder: "Enter System Administrator Username",
-    defaultId: "admin",
+    placeholder: "Enter System Administrator ID",
   },
 };
+
+const TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || "";
 
 interface AuthenticatedSession {
   userId: string;
@@ -62,6 +60,9 @@ export default function LoginPage() {
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [pasteNotice, setPasteNotice] = useState<string | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [turnstileError, setTurnstileError] = useState<string | null>(null);
+  const [turnstileResetCounter, setTurnstileResetCounter] = useState<number>(0);
 
   // Authenticated state
   const [loggedInUser, setLoggedInUser] = useState<AuthenticatedSession | null>(null);
@@ -73,16 +74,23 @@ export default function LoginPage() {
 
   // Restore remembered Registration No. (User ID) on mount — password is never remembered
   useEffect(() => {
-    try {
-      const savedRegNo = localStorage.getItem("lpu_remembered_reg_no");
-      const isRememberChecked = localStorage.getItem("lpu_remember_me_checked") === "true";
-      if (isRememberChecked && savedRegNo) {
-        setUserId(savedRegNo);
-        setRememberMe(true);
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      try {
+        const savedRegNo = localStorage.getItem("lpu_remembered_reg_no");
+        const isRememberChecked = localStorage.getItem("lpu_remember_me_checked") === "true";
+        if (isRememberChecked && savedRegNo) {
+          setUserId(savedRegNo);
+          setRememberMe(true);
+        }
+      } catch {
+        // ignore localStorage errors in restricted environments
       }
-    } catch {
-      // ignore localStorage errors in restricted environments
-    }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Role selection change helper
@@ -112,16 +120,28 @@ export default function LoginPage() {
       return;
     }
 
+    if (TURNSTILE_SITE_KEY && !turnstileToken) {
+      setErrorMessage(
+        turnstileError ||
+          "Security verification is still completing. Please wait a moment and try again."
+      );
+      return;
+    }
+
     setIsSubmitting(true);
 
     try {
-      const response = await fetch("http://localhost:5000/api/auth/login", {
+      const apiBase = process.env.NEXT_PUBLIC_API_URL
+        ? process.env.NEXT_PUBLIC_API_URL.replace(/\/$/, "")
+        : "http://localhost:5000/api";
+      const response = await fetch(`${apiBase}/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           userId: userId.trim(),
           password,
           role: selectedRole,
+          turnstileToken: turnstileToken || undefined,
         }),
       });
 
@@ -161,6 +181,11 @@ export default function LoginPage() {
         if (data.user.diningHallId) {
           localStorage.setItem("lpu_user_hall_id", data.user.diningHallId);
         }
+        if (data.user.diningHallName) {
+          localStorage.setItem("lpu_user_hall_name", data.user.diningHallName);
+        } else {
+          localStorage.removeItem("lpu_user_hall_name");
+        }
       }
 
       if (data.user.role === "Student") {
@@ -187,6 +212,7 @@ export default function LoginPage() {
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Authentication error occurred.";
       setErrorMessage(message);
+      setTurnstileResetCounter((c) => c + 1);
     } finally {
       setIsSubmitting(false);
     }
@@ -224,18 +250,13 @@ export default function LoginPage() {
 
   return (
     <div className={styles.pageContainer}>
-      {/* Left Half: Blank Canvas ready for sliding pictures of dishes, platters, and thalis */}
+      {/* Left Half: Interactive Food & Dining Carousel Slider */}
       <section
         className={styles.leftSection}
         id="dishes-showcase-slider"
         aria-label="Mess Dishes and Thalis Showcase"
       >
-        <div className={styles.leftBlankCanvas}>
-          <p className={styles.leftCanvasTitle}>Food &amp; Dining Showcase</p>
-          <p className={styles.leftCanvasSub}>
-            Sliding pictures of dishes, platters, and thalis will be displayed here.
-          </p>
-        </div>
+        <FoodCarouselSlider />
       </section>
 
       {/* Right Half: Professional Institutional Login Form */}
@@ -426,6 +447,15 @@ export default function LoginPage() {
                 Forgot password?
               </a>
             </div>
+
+            {TURNSTILE_SITE_KEY && (
+              <TurnstileWidget
+                siteKey={TURNSTILE_SITE_KEY}
+                onTokenChange={setTurnstileToken}
+                onErrorChange={setTurnstileError}
+                resetCounter={turnstileResetCounter}
+              />
+            )}
 
             {/* Error Feedback */}
             {errorMessage && (

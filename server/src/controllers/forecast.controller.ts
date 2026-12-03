@@ -1,4 +1,7 @@
 import { Request, Response } from 'express';
+import { resolveDayTypeForMl } from '../services/calendarStore';
+import { saveStudentAttendanceScan } from '../services/attendanceStore';
+import { realtimeBus } from '../services/realtimeBus';
 import { mlClient } from '../services/mlClient';
 import {
   exportHistoryForMl,
@@ -182,6 +185,14 @@ export const postStudentPoll = async (req: Request, res: Response) => {
     const summary = await fetchPollSummary(hallId, targetDate, mealType);
     return res.status(200).json({ success: true, vote: saved, summary });
   } catch (err: unknown) {
+    const typedErr = err as Error & { statusCode?: number; existingVote?: unknown };
+    if (typedErr?.statusCode === 409) {
+      return res.status(409).json({
+        success: false,
+        message: typedErr.message,
+        vote: typedErr.existingVote,
+      });
+    }
     return res.status(500).json({
       success: false,
       message: err instanceof Error ? err.message : 'Failed to save student poll',
@@ -223,7 +234,49 @@ export const postAttendanceScan = async (req: Request, res: Response) => {
       mealType = 'LUNCH',
       actualGateScanHeadcount,
       studentId,
+      studentName,
+      hallName,
+      mealName,
+      mealPlan,
+      dateKey: scanDateKey,
+      timestamp,
+      qrPayload,
+      status,
     } = req.body;
+
+    if (qrPayload || mealName) {
+      const resolvedScanDate =
+        typeof scanDateKey === 'string' && scanDateKey.trim()
+          ? scanDateKey.trim().slice(0, 10)
+          : String(targetDate || new Date().toISOString().split('T')[0]);
+      const scanDayType = await resolveDayTypeForMl(resolvedScanDate, String(hallId || ''));
+      const savedScan = await saveStudentAttendanceScan({
+        studentId: String(studentId || '12204918'),
+        studentName: studentName ? String(studentName) : undefined,
+        hallId: String(hallId || 'bh-01'),
+        hallName: hallName ? String(hallName) : undefined,
+        mealName: String(mealName || mealType || 'Lunch'),
+        mealType: String(mealType || mealName || 'LUNCH'),
+        mealPlan: mealPlan ? String(mealPlan) : undefined,
+        dateKey: resolvedScanDate,
+        timestamp: timestamp ? String(timestamp) : undefined,
+        qrPayload: qrPayload ? String(qrPayload) : undefined,
+        status: (status as 'Approved' | 'Not Approved' | 'Fraud') || 'Approved',
+        dayType: scanDayType,
+      });
+      realtimeBus.broadcast('attendance', 'created', {
+        hallId: savedScan.hallId,
+        studentId: savedScan.studentId,
+      });
+      if (actualGateScanHeadcount === undefined) {
+        return res.status(201).json({
+          success: true,
+          message: 'Student meal scan saved to MongoDB.',
+          data: savedScan,
+        });
+      }
+    }
+
     const dateKey = String(targetDate || new Date().toISOString().split('T')[0]);
     const headcount = Number(actualGateScanHeadcount);
 
@@ -241,6 +294,8 @@ export const postAttendanceScan = async (req: Request, res: Response) => {
       actualGateScanHeadcount: headcount,
       studentId: studentId ? String(studentId) : undefined,
     });
+    realtimeBus.broadcast('attendance', 'updated', { hallId: String(hallId) });
+    realtimeBus.broadcast('forecasts', 'updated', { hallId: String(hallId) });
 
     return res.status(200).json({
       success: true,
@@ -351,10 +406,21 @@ export const postGenerateForecast = async (req: Request, res: Response) => {
       hallId = 'BH-01-M-1',
       scheduleDate,
       mealType = 'LUNCH',
-      dayType = 'REGULAR',
+      dayType: rawDayType = 'AUTO',
       weather = 'CLEAR',
       dishes,
     } = req.body;
+    const resolvedDateKey =
+      typeof scheduleDate === 'string' && scheduleDate.trim()
+        ? scheduleDate.trim().slice(0, 10)
+        : new Date().toISOString().slice(0, 10);
+    const calendarDayType = await resolveDayTypeForMl(resolvedDateKey, String(hallId || ''));
+    const dayType =
+      !rawDayType ||
+      rawDayType === 'AUTO' ||
+      (rawDayType === 'REGULAR' && calendarDayType !== 'REGULAR')
+        ? calendarDayType
+        : rawDayType;
 
     const normHall = normalizeHallId(hallId);
     const normMeal = normalizeMealType(mealType);

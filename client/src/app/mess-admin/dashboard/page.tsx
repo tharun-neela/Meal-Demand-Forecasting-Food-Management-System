@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useMemo, useCallback, memo } from "react";
 import Link from "next/link";
 import styles from "./dashboard.module.css";
-import { getEffectiveMenuForDate, getMenuForDate, parseMealTimingRange } from "../../student/menu/menuData";
+import { getEffectiveMenuForDate, parseMealTimingRange } from "../../student/menu/menuData";
 import {
   fetchAndSyncMenusFromServer,
   hasConfiguredMenuForHall,
@@ -15,6 +15,7 @@ import {
   loadDiningHalls,
 } from "../dining-halls/diningHallsData";
 import PerformanceProfiler from "../../../components/PerformanceProfiler";
+import LanyardBadge from "@/components/ui/lanyard-badge";
 
 // Calculate center X coordinate for dining hall bar in SVG chart (viewBox width 760, plot 65 to 740, center 402.5)
 function getBarCenterX(index: number, count: number): number {
@@ -168,6 +169,21 @@ const KpiGridSection = memo(function KpiGridSection({ kpiItems }: { kpiItems: Kp
   );
 });
 
+interface TodayMealSection {
+  category: string;
+  items: string[];
+}
+
+interface TodayMealInfo {
+  mealId: "breakfast" | "lunch" | "snacks" | "dinner";
+  mealName: string;
+  timing: string;
+  dayTitle: string;
+  hasConfiguredMenu: boolean;
+  isMessOpen: boolean;
+  sections: TodayMealSection[];
+}
+
 // 2. Today's Menu Section
 const TodayMenuSection = memo(function TodayMenuSection({
   currentMealInfo,
@@ -176,7 +192,7 @@ const TodayMenuSection = memo(function TodayMenuSection({
   selectedHallName,
   onSelectHall,
 }: {
-  currentMealInfo: ReturnType<typeof getMenuForDate> extends infer T ? any : any;
+  currentMealInfo: TodayMealInfo | null;
   diningHalls: DiningHall[];
   selectedHallId: string;
   selectedHallName: string;
@@ -260,7 +276,7 @@ const TodayMenuSection = memo(function TodayMenuSection({
         </div>
       ) : (
         <div className={styles.menuSectionsContainer}>
-          {currentMealInfo.sections.map((sec: any) => (
+          {currentMealInfo.sections.map((sec) => (
             <div key={sec.category} className={styles.sectionBlock}>
               <h4 className={styles.sectionTitle}>{sec.category.toUpperCase()}</h4>
               <div className={styles.dishCardsGrid}>
@@ -483,7 +499,258 @@ const CapacityBarChart = memo(function CapacityBarChart({
   );
 });
 
-// 4. Food Wastage Donut Card (Decoupled so fast counter doesn't re-render entire page)
+// 4. Interactive Mess Admin ID Badge Card
+const AdminIdBadgeCard = memo(function AdminIdBadgeCard({
+  adminName,
+  adminId,
+  activeHallsCount,
+}: {
+  adminName: string;
+  adminId: string;
+  activeHallsCount: number;
+}) {
+  const initials = adminName
+    .replace(/^Dr\.\s*/i, "")
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((part) => part[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+
+  const badgeFront = (
+    <div
+      style={{
+        height: "100%",
+        width: "100%",
+        background: "linear-gradient(180deg, #fffdf9 0%, #f8f1e5 100%)",
+        color: "#0f172a",
+        display: "flex",
+        flexDirection: "column",
+        justifyContent: "space-between",
+        padding: "24px 16px 14px",
+        boxSizing: "border-box",
+      }}
+    >
+      <div style={{ textAlign: "center" }}>
+        <div
+          style={{
+            fontSize: "8px",
+            fontWeight: 800,
+            letterSpacing: "0.14em",
+            textTransform: "uppercase",
+            color: "#f36f21",
+          }}
+        >
+          Lovely Professional University
+        </div>
+        <div
+          style={{
+            fontSize: "10px",
+            fontWeight: 700,
+            letterSpacing: "0.06em",
+            textTransform: "uppercase",
+            color: "#334155",
+            marginTop: "2px",
+          }}
+        >
+          Central Mess Authority
+        </div>
+        <div
+          style={{
+            width: "36px",
+            height: "2px",
+            background: "#f36f21",
+            margin: "8px auto 0",
+            borderRadius: "999px",
+          }}
+        />
+      </div>
+
+      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "8px" }}>
+        <div
+          style={{
+            width: "64px",
+            height: "64px",
+            borderRadius: "999px",
+            background: "linear-gradient(135deg, #0f172a 0%, #1e293b 100%)",
+            border: "3px solid #f36f21",
+            color: "#ffffff",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            fontSize: "20px",
+            fontWeight: 800,
+            letterSpacing: "0.04em",
+            boxShadow: "0 6px 14px rgba(15, 23, 42, 0.22)",
+          }}
+        >
+          {initials || "NK"}
+        </div>
+
+        <div style={{ textAlign: "center" }}>
+          <div
+            style={{
+              fontSize: "15px",
+              fontWeight: 800,
+              color: "#0f172a",
+              lineHeight: 1.2,
+            }}
+          >
+            {adminName}
+          </div>
+          <span
+            style={{
+              display: "inline-block",
+              marginTop: "5px",
+              padding: "2px 9px",
+              borderRadius: "999px",
+              background: "#fff7ed",
+              border: "1px solid #fed7aa",
+              color: "#c2410c",
+              fontSize: "9px",
+              fontWeight: 700,
+              letterSpacing: "0.08em",
+              textTransform: "uppercase",
+            }}
+          >
+            Mess Administrator
+          </span>
+        </div>
+      </div>
+
+      <div
+        style={{
+          background: "#0f172a",
+          color: "#f8fafc",
+          borderRadius: "10px",
+          padding: "8px 10px",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          fontSize: "9px",
+        }}
+      >
+        <div>
+          <div style={{ color: "#94a3b8", textTransform: "uppercase", fontSize: "7px", letterSpacing: "0.08em" }}>
+            Admin ID
+          </div>
+          <div style={{ fontWeight: 700, color: "#fbbf24", marginTop: "1px" }}>{adminId}</div>
+        </div>
+        <div style={{ textAlign: "right" }}>
+          <div style={{ color: "#94a3b8", textTransform: "uppercase", fontSize: "7px", letterSpacing: "0.08em" }}>
+            Access Scope
+          </div>
+          <div style={{ fontWeight: 700, marginTop: "1px" }}>All {activeHallsCount} Halls</div>
+        </div>
+      </div>
+    </div>
+  );
+
+  const badgeBack = (
+    <div
+      style={{
+        height: "100%",
+        width: "100%",
+        background: "linear-gradient(180deg, #0f172a 0%, #1e293b 100%)",
+        color: "#f8fafc",
+        display: "flex",
+        flexDirection: "column",
+        justifyContent: "space-between",
+        padding: "26px 16px 14px",
+        boxSizing: "border-box",
+      }}
+    >
+      <div>
+        <div
+          style={{
+            fontSize: "8px",
+            fontWeight: 800,
+            letterSpacing: "0.14em",
+            textTransform: "uppercase",
+            color: "#fb923c",
+          }}
+        >
+          Authorized Clearance
+        </div>
+        <div
+          style={{
+            fontSize: "14px",
+            fontWeight: 700,
+            color: "#ffffff",
+            marginTop: "4px",
+          }}
+        >
+          LPU Mess Command
+        </div>
+        <div
+          style={{
+            width: "28px",
+            height: "2px",
+            background: "#f36f21",
+            marginTop: "6px",
+            borderRadius: "999px",
+          }}
+        />
+      </div>
+
+      <ul
+        style={{
+          margin: 0,
+          padding: "0 0 0 14px",
+          fontSize: "10px",
+          lineHeight: 1.7,
+          color: "#cbd5e1",
+        }}
+      >
+        <li>Campus Menus &amp; Schedules</li>
+        <li>Student &amp; Staff Directory</li>
+        <li>All Dining Hall Operations</li>
+        <li>Broadcast Circulars</li>
+      </ul>
+
+      <div
+        style={{
+          borderTop: "1px solid rgba(255,255,255,0.14)",
+          paddingTop: "8px",
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          fontSize: "8px",
+          color: "#94a3b8",
+        }}
+      >
+        <span>ID: {adminId}</span>
+        <span style={{ color: "#fbbf24", fontWeight: 700 }}>VERIFIED PASS</span>
+      </div>
+    </div>
+  );
+
+  return (
+    <div
+      className={styles.wastageCard}
+      style={{
+        padding: 0,
+        overflow: "hidden",
+        background: "radial-gradient(circle at 50% 25%, #ffffff 0%, #f1f5f9 100%)",
+      }}
+    >
+      <LanyardBadge
+        front={badgeFront}
+        back={badgeBack}
+        strapText="lovely professional university"
+        strapLabel="MESS ADMIN"
+        strapColor="#0f172a"
+        inkColor="#e6a15c"
+        cardWidth={214}
+        height="540px"
+        flipButton={false}
+      />
+    </div>
+  );
+});
+
+// 5. Food Wastage Donut Card (Decoupled so fast counter doesn't re-render entire page)
 interface WastageDonutCardProps {
   wasteCount: number;
   hoveredSlice: string | null;
@@ -618,11 +885,29 @@ export default function DashboardPage() {
   const [menuVersion, setMenuVersion] = useState<number>(0);
   const [hoveredSlice, setHoveredSlice] = useState<string | null>(null);
   const [wasteCount, setWasteCount] = useState<number>(248);
-  const [activeHallId, setActiveHallId] = useState<string>("bh-01");
+  const [menuHallId, setMenuHallId] = useState<string>("bh-01");
+  const [chartActiveHallId, setChartActiveHallId] = useState<string>("bh-01");
+  const [adminId, setAdminId] = useState<string>("MA-201");
+  const adminName = "Dr. Neeraj Kumar";
 
   useEffect(() => {
-    // Initial sync with stored dining halls
-    setDiningHalls(loadDiningHalls());
+    let cancelled = false;
+    void (async () => {
+      await Promise.resolve();
+      if (cancelled) return;
+      // Initial sync with stored dining halls and current clock
+      setDiningHalls(loadDiningHalls());
+      setCurrentDate(new Date());
+      try {
+        const storedRole = localStorage.getItem("lpu_user_role");
+        const storedId = localStorage.getItem("lpu_user_id");
+        if (storedId && (!storedRole || storedRole === "Mess Administrator")) {
+          setAdminId(storedId);
+        }
+      } catch {
+        // ignore storage errors
+      }
+    })();
 
     const handleSync = () => {
       setDiningHalls(loadDiningHalls());
@@ -640,8 +925,6 @@ export default function DashboardPage() {
 
     void fetchAndSyncMenusFromServer();
     void fetchAndSyncSchedulesFromServer();
-
-    setCurrentDate(new Date());
 
     const timer = setInterval(() => {
       setCurrentDate(new Date());
@@ -661,6 +944,7 @@ export default function DashboardPage() {
     animId = requestAnimationFrame(step);
 
     return () => {
+      cancelled = true;
       window.removeEventListener("diningHallsUpdated", handleSync);
       window.removeEventListener("messMenuUpdated", handleMenuSync);
       window.removeEventListener("mealSchedulesUpdated", handleMenuSync);
@@ -671,20 +955,20 @@ export default function DashboardPage() {
     };
   }, []);
 
-  const selectedHall = useMemo(
-    () => diningHalls.find((h) => h.id === activeHallId) || diningHalls[0] || null,
-    [diningHalls, activeHallId]
+  const selectedMenuHall = useMemo(
+    () => diningHalls.find((h) => h.id === menuHallId) || diningHalls[0] || null,
+    [diningHalls, menuHallId]
   );
 
   // Real-time calculation of today's current meal type, open status, and dishes for selected dining hall
-  const currentMealInfo = useMemo(() => {
-    if (!currentDate) return null;
+  const currentMealInfo = useMemo<TodayMealInfo | null>(() => {
+    if (!currentDate || menuVersion < 0) return null;
 
     const hour = currentDate.getHours();
     const minutes = currentDate.getMinutes();
     const currentMinutes = hour * 60 + minutes;
 
-    const hallHint = selectedHall ? `${selectedHall.name}` : undefined;
+    const hallHint = selectedMenuHall ? `${selectedMenuHall.name}` : undefined;
     const menuInfo = getEffectiveMenuForDate(currentDate, currentDate, hallHint);
     const dayMeals = menuInfo.dayMenu.meals;
 
@@ -730,7 +1014,7 @@ export default function DashboardPage() {
       isMessOpen,
       sections: mealService.sections,
     };
-  }, [currentDate, menuVersion, selectedHall]);
+  }, [currentDate, menuVersion, selectedMenuHall]);
 
   // Memoized KPI metrics
   const kpiItems: KpiItem[] = useMemo(() => {
@@ -782,8 +1066,12 @@ export default function DashboardPage() {
     ];
   }, [diningHalls]);
 
-  const handleSelectHall = useCallback((id: string) => {
-    setActiveHallId(id);
+  const handleSelectMenuHall = useCallback((id: string) => {
+    setMenuHallId(id);
+  }, []);
+
+  const handleHoverChartHall = useCallback((id: string) => {
+    setChartActiveHallId(id);
   }, []);
 
   const handleHoverSlice = useCallback((slice: string | null) => {
@@ -809,19 +1097,24 @@ export default function DashboardPage() {
             <TodayMenuSection
               currentMealInfo={currentMealInfo}
               diningHalls={diningHalls}
-              selectedHallId={selectedHall?.id || activeHallId}
-              selectedHallName={selectedHall?.name || "BH-01 Mess"}
-              onSelectHall={handleSelectHall}
+              selectedHallId={selectedMenuHall?.id || menuHallId}
+              selectedHallName={selectedMenuHall?.name || "BH-01 Mess"}
+              onSelectHall={handleSelectMenuHall}
             />
             <CapacityBarChart
               diningHalls={diningHalls}
-              activeHallId={activeHallId}
-              onSelectHall={handleSelectHall}
+              activeHallId={chartActiveHallId}
+              onSelectHall={handleHoverChartHall}
             />
           </div>
 
-          {/* Right Column: Total Food Wastage Donut Card */}
+          {/* Right Column: Interactive Admin Lanyard ID Card + Total Food Wastage Donut Card */}
           <div className={styles.rightColumn}>
+            <AdminIdBadgeCard
+              adminName={adminName}
+              adminId={adminId}
+              activeHallsCount={diningHalls.filter((h) => h.status === "Active").length || diningHalls.length}
+            />
             <WastageDonutCard
               wasteCount={wasteCount}
               hoveredSlice={hoveredSlice}

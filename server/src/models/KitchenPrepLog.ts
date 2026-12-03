@@ -45,9 +45,10 @@ KitchenPrepLogSchema.index(
   { hallId: 1, scheduleDate: 1, mealType: 1, dishName: 1 },
   { unique: true }
 );
+KitchenPrepLogSchema.index({ hallId: 1, scheduleDate: -1, mealType: 1 });
+KitchenPrepLogSchema.index({ dishName: 1, scheduleDate: -1 });
 
-export const KitchenPrepLog = mongoose.model<IKitchenPrepLog>(
-  'KitchenPrepLog',
-  KitchenPrepLogSchema
-);
+export const KitchenPrepLog =
+  mongoose.models.KitchenPrepLog ||
+  mongoose.model<IKitchenPrepLog>('KitchenPrepLog', KitchenPrepLogSchema);
 export default KitchenPrepLog;

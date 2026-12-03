@@ -6,6 +6,8 @@ import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import styles from "../mess-admin/messAdmin.module.css";
 import PerformanceProfiler from "../../components/PerformanceProfiler";
+import { getApiBaseUrl } from "../student/menu/menuSyncHelper";
+import { useRealtimeSync } from "@/lib/realtimeSync";
 
 interface NavItem {
   label: string;
@@ -50,7 +52,7 @@ const MANAGER_NAV_GROUPS: NavGroup[] = [
         ),
       },
       {
-        label: "Kitchen Staff",
+        label: "Staff & Roles",
         href: "/mess-manager/staff",
         icon: (
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -96,6 +98,18 @@ const MANAGER_NAV_GROUPS: NavGroup[] = [
           </svg>
         ),
       },
+      {
+        label: "Mess QR Code",
+        href: "/mess-manager/qr-code",
+        icon: (
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="3" y="3" width="7" height="7" />
+            <rect x="14" y="3" width="7" height="7" />
+            <rect x="3" y="14" width="7" height="7" />
+            <path d="M14 14h3v3h-3zM20 14v3h-3M14 20h6" />
+          </svg>
+        ),
+      },
     ],
   },
   {
@@ -126,24 +140,78 @@ export default function MessManagerLayout({
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [managerName, setManagerName] = useState("Mr. Ramesh Verma");
-  const [managerId, setManagerId] = useState("MM-101");
+  const [, setManagerId] = useState("MM-101");
   const [hallId, setHallId] = useState("BH-01-M-1");
 
   const pathname = usePathname();
   const router = useRouter();
 
-  useEffect(() => {
+  const verifyActiveSession = useCallback(async () => {
     try {
-      const storedName = localStorage.getItem("lpu_user_name");
-      const storedId = localStorage.getItem("lpu_user_id");
-      const storedHall = localStorage.getItem("lpu_user_hall_id");
-      if (storedName) setManagerName(storedName);
-      if (storedId) setManagerId(storedId);
-      if (storedHall) setHallId(storedHall);
+      const token =
+        sessionStorage.getItem("lpu_mess_jwt") ||
+        localStorage.getItem("lpu_mess_jwt");
+      if (!token) return;
+      const res = await fetch(`${getApiBaseUrl()}/auth/me`, {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+      });
+      if (res.status === 401) {
+        sessionStorage.removeItem("lpu_mess_jwt");
+        localStorage.removeItem("lpu_mess_jwt");
+        localStorage.removeItem("lpu_mess_remember");
+        document.cookie = "lpu_mess_jwt=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT";
+        router.replace("/");
+      }
     } catch {
-      // localStorage may fail in restricted mode
+      // Offline or server restarting — do not force logout
     }
-  }, []);
+  }, [router]);
+
+  useRealtimeSync("*", (ev) => {
+    if (ev.domain === "staff") {
+      void verifyActiveSession();
+      window.dispatchEvent(new Event("staffUpdated"));
+    } else if (ev.domain === "notifications") {
+      window.dispatchEvent(new Event("notificationsUpdated"));
+    } else if (ev.domain === "menus") {
+      window.dispatchEvent(new Event("messMenusUpdated"));
+    } else if (ev.domain === "schedules") {
+      window.dispatchEvent(new Event("mealSchedulesUpdated"));
+    } else if (ev.domain === "diningHalls") {
+      window.dispatchEvent(new Event("diningHallsUpdated"));
+    }
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      await Promise.resolve();
+      if (cancelled) return;
+      try {
+        const storedName = localStorage.getItem("lpu_user_name");
+        const storedId = localStorage.getItem("lpu_user_id");
+        const storedHall = localStorage.getItem("lpu_user_hall_id");
+        if (storedName) setManagerName(storedName);
+        if (storedId) setManagerId(storedId);
+        if (storedHall) setHallId(storedHall);
+      } catch {
+        // localStorage may fail in restricted mode
+      }
+    })();
+    void verifyActiveSession();
+    const timer = setTimeout(() => {
+      for (const group of MANAGER_NAV_GROUPS) {
+        for (const item of group.items) {
+          if (item.href) router.prefetch(item.href);
+        }
+      }
+    }, 600);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [router, verifyActiveSession]);
 
   const handleLogout = useCallback(() => {
     sessionStorage.removeItem("lpu_mess_jwt");
@@ -156,10 +224,11 @@ export default function MessManagerLayout({
   const getPageTitle = () => {
     if (pathname.includes("/dashboard")) return "Mess Manager Dashboard";
     if (pathname.includes("/forecast")) return "ML Demand Forecast & Prep Analytics";
-    if (pathname.includes("/staff")) return "Kitchen Staff Management";
+    if (pathname.includes("/staff")) return "Staff & Roles";
     if (pathname.includes("/waste")) return "Food Wastage & AI Menu Awareness";
     if (pathname.includes("/feedback")) return "Student Feedbacks & Reviews";
     if (pathname.includes("/notifications")) return "Notifications & Announcements";
+    if (pathname.includes("/qr-code")) return "Mess Entrance QR Code";
     return "Mess Manager Portal";
   };
 
@@ -302,32 +371,6 @@ export default function MessManagerLayout({
             </div>
 
             <div className={styles.topNavRight}>
-              {/* Dining Hall Indicator Badge */}
-              <div
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "6px",
-                  padding: "6px 14px",
-                  backgroundColor: "#eff6ff",
-                  border: "1px solid #bfdbfe",
-                  borderRadius: "20px",
-                  color: "#1d4ed8",
-                  fontSize: "0.82rem",
-                  fontWeight: 600,
-                }}
-              >
-                <span
-                  style={{
-                    width: "8px",
-                    height: "8px",
-                    borderRadius: "50%",
-                    backgroundColor: "#2563eb",
-                  }}
-                />
-                Dining Hall: {hallId}
-              </div>
-
               {/* University & Portal Name with Round LPU Logo */}
               <div className={styles.topNavInstitution}>
                 <div className={styles.institutionInfoText}>

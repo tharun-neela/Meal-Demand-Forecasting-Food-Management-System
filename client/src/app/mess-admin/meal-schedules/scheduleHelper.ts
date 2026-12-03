@@ -15,6 +15,7 @@ export interface MealScheduleItem {
   blockName: string;
   capacity: number;
   status: "Active" | "Maintenance";
+  isConfigured?: boolean;
   workingDays: TimingWindow;
   sundaysHolidays: TimingWindow;
   notes?: string;
@@ -28,6 +29,13 @@ export interface SchedulesApiResponse {
 }
 
 export const MEAL_SCHEDULES_STORAGE_KEY = "lpu_mess_meal_schedules_v1";
+
+export const EMPTY_TIMINGS: TimingWindow = {
+  Breakfast: "",
+  Lunch: "",
+  Snacks: "",
+  Dinner: "",
+};
 
 export const DEFAULT_WORKING_TIMINGS: TimingWindow = {
   Breakfast: "07:30 AM – 09:30 AM",
@@ -58,7 +66,10 @@ export function readCachedSchedules(): MealScheduleItem[] {
 export function persistSchedulesCache(schedules: MealScheduleItem[]): void {
   if (typeof window === "undefined") return;
   try {
-    localStorage.setItem(MEAL_SCHEDULES_STORAGE_KEY, JSON.stringify(schedules));
+    const nextJson = JSON.stringify(schedules);
+    const prevJson = localStorage.getItem(MEAL_SCHEDULES_STORAGE_KEY);
+    if (prevJson === nextJson) return;
+    localStorage.setItem(MEAL_SCHEDULES_STORAGE_KEY, nextJson);
     window.dispatchEvent(new Event("messMenuUpdated"));
     window.dispatchEvent(new Event("mealSchedulesUpdated"));
   } catch {
@@ -78,13 +89,38 @@ export async function fetchAllSchedulesApi(): Promise<SchedulesApiResponse> {
   return data as SchedulesApiResponse;
 }
 
-export async function fetchAndSyncSchedulesFromServer(): Promise<MealScheduleItem[]> {
-  try {
-    const res = await fetchAllSchedulesApi();
-    return res.schedules;
-  } catch {
-    return readCachedSchedules();
+let inFlightSchedulesFetch: Promise<MealScheduleItem[]> | null = null;
+let lastSchedulesSyncAt = 0;
+
+if (typeof window !== "undefined") {
+  window.addEventListener("mealSchedulesUpdated", () => {
+    lastSchedulesSyncAt = 0;
+  });
+}
+
+export async function fetchAndSyncSchedulesFromServer(force = false): Promise<MealScheduleItem[]> {
+  if (!force && inFlightSchedulesFetch) {
+    return inFlightSchedulesFetch;
   }
+  const now = Date.now();
+  if (!force && now - lastSchedulesSyncAt < 30000) {
+    const cached = readCachedSchedules();
+    if (cached.length > 0) return cached;
+  }
+
+  inFlightSchedulesFetch = (async () => {
+    try {
+      const res = await fetchAllSchedulesApi();
+      lastSchedulesSyncAt = Date.now();
+      return res.schedules;
+    } catch {
+      return readCachedSchedules();
+    } finally {
+      inFlightSchedulesFetch = null;
+    }
+  })();
+
+  return inFlightSchedulesFetch;
 }
 
 export async function saveSingleHallScheduleApi(
@@ -153,23 +189,25 @@ export function resolveHallTimingForDate(
   isSunday: boolean,
   hallHint?: string
 ): TimingWindow | null {
-  const list = readCachedSchedules();
-  if (list.length === 0) return null;
+  const configured = readCachedSchedules().filter(
+    (s) => Boolean(s.workingDays?.Breakfast && s.sundaysHolidays?.Breakfast)
+  );
+  if (configured.length === 0) return null;
 
   const targetHint = hallHint || resolveActiveStudentHallHint();
   let matched: MealScheduleItem | undefined;
   if (targetHint) {
     const cleanTarget = normalizeHallKey(targetHint);
     matched =
-      list.find(
+      configured.find(
         (s) =>
           normalizeHallKey(s.hallId) === cleanTarget ||
           normalizeHallKey(s.hallName) === cleanTarget
       ) ||
-      list.find((s) => cleanTarget.includes(normalizeHallKey(s.blockName.replace(/Block/i, ""))));
+      configured.find((s) => cleanTarget.includes(normalizeHallKey(s.blockName.replace(/Block/i, ""))));
   }
   if (!matched) {
-    matched = list[0];
+    matched = configured[0];
   }
   if (!matched) return null;
   return isSunday ? matched.sundaysHolidays : matched.workingDays;
@@ -177,7 +215,7 @@ export function resolveHallTimingForDate(
 
 export function to24HourTime(ampmTime: string): string {
   const m = ampmTime.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
-  if (!m) return "08:00";
+  if (!m) return "";
   let hh = parseInt(m[1], 10);
   const mm = m[2];
   const mer = m[3].toUpperCase();
@@ -197,8 +235,9 @@ export function to12HourDisplay(time24: string): string {
 }
 
 export function parseRangeTo24h(rangeStr: string): { start: string; end: string } {
+  if (!rangeStr || !rangeStr.trim()) return { start: "", end: "" };
   const parts = rangeStr.split(/[\u2013\u2014-]/);
-  if (parts.length !== 2) return { start: "07:30", end: "09:30" };
+  if (parts.length !== 2) return { start: "", end: "" };
   return {
     start: to24HourTime(parts[0]),
     end: to24HourTime(parts[1]),

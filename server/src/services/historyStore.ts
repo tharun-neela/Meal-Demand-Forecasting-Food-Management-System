@@ -1,6 +1,3 @@
-import fs from 'fs';
-import path from 'path';
-import mongoose from 'mongoose';
 import { DiningHall } from '../models/DiningHall';
 import { StudentPoll } from '../models/StudentPoll';
 import { MealAttendance } from '../models/MealAttendance';
@@ -11,26 +8,12 @@ import { WasteLog } from '../models/WasteLog';
 import {
   DayType,
   MealTypeUpper,
-  SeededFeedbackRow,
-  SeededForecastRow,
-  SeededKitchenPrepRow,
-  SeededStudentPollRow,
   WeatherType,
-  generateMlDataset,
 } from '../data/mlDatasetGenerator';
-
-const FALLBACK_FILE_PATH = path.resolve(__dirname, '../../data/ml_history_fallback.json');
-
-interface FallbackStoreData {
-  halls: { hallId: string; name: string; registered: number }[];
-  forecasts: SeededForecastRow[];
-  kitchenPrepLogs: SeededKitchenPrepRow[];
-  feedbacks: SeededFeedbackRow[];
-  polls: SeededStudentPollRow[];
-}
+import { ensureMongoConnected } from '../config/requireMongo';
 
 function isDbConnected(): boolean {
-  return mongoose.connection.readyState === 1;
+  return true;
 }
 
 export function normalizeMealType(mealType: string): MealTypeUpper {
@@ -47,56 +30,17 @@ export function normalizeHallId(hallId: string): string {
   return clean;
 }
 
-function readFallbackStore(): FallbackStoreData {
-  try {
-    if (fs.existsSync(FALLBACK_FILE_PATH)) {
-      const raw = fs.readFileSync(FALLBACK_FILE_PATH, 'utf-8');
-      const parsed = JSON.parse(raw) as FallbackStoreData;
-      if (parsed && Array.isArray(parsed.forecasts) && Array.isArray(parsed.kitchenPrepLogs)) {
-        return parsed;
-      }
-    }
-  } catch {
-    // Regenerate on corruption
-  }
-  const generated = generateMlDataset();
-  const store: FallbackStoreData = {
-    halls: [
-      ...generated.halls,
-      { hallId: 'BH-01-M-2', name: 'BH-01 Dining Hall 2', registered: 920 },
-      { hallId: 'BH-02-M-2', name: 'BH-02 Dining Hall 2', registered: 850 },
-      { hallId: 'BH-04-M-1', name: 'BH-04 Dining Hall 1', registered: 810 },
-      { hallId: 'BH-10-M-1', name: 'BH-10 Dining Hall 1', registered: 1350 },
-    ],
-    forecasts: generated.forecasts,
-    kitchenPrepLogs: generated.kitchenPrepLogs,
-    feedbacks: generated.feedbacks,
-    polls: generated.samplePolls,
-  };
-  writeFallbackStore(store);
-  return store;
-}
-
-function writeFallbackStore(store: FallbackStoreData): void {
-  try {
-    fs.mkdirSync(path.dirname(FALLBACK_FILE_PATH), { recursive: true });
-    fs.writeFileSync(FALLBACK_FILE_PATH, JSON.stringify(store, null, 2), 'utf-8');
-  } catch (err) {
-    console.warn('[historyStore] Failed writing fallback JSON store:', err);
-  }
-}
-
 export async function getHallInfo(hallId: string): Promise<{ hallId: string; name: string; registered: number }> {
+  await ensureMongoConnected('fetch hall info for ML');
   const normId = normalizeHallId(hallId);
-  if (isDbConnected()) {
-    const hall = await DiningHall.findOne({ hallId: normId }).lean();
-    if (hall) {
-      return { hallId: hall.hallId, name: hall.name, registered: hall.registered || 950 };
-    }
+  const blockPrefix = normId.slice(0, 5);
+  const hall =
+    (await DiningHall.findOne({ hallId: normId }).lean()) ||
+    (await DiningHall.findOne({ hallId: new RegExp(`^${blockPrefix}`, 'i') }).lean());
+  if (hall) {
+    return { hallId: normId, name: hall.name, registered: hall.registered || 950 };
   }
-  const store = readFallbackStore();
-  const found = store.halls.find((h) => h.hallId === normId);
-  return found || { hallId: normId, name: `${normId} Dining Hall`, registered: 950 };
+  return { hallId: normId, name: `${normId} Dining Hall`, registered: 950 };
 }
 
 export async function upsertStudentPoll(params: {
@@ -106,56 +50,45 @@ export async function upsertStudentPoll(params: {
   mealType: string;
   choice: 'YES' | 'NO';
 }) {
+  await ensureMongoConnected('save student poll');
   const normHall = normalizeHallId(params.hallId);
   const normMeal = normalizeMealType(params.mealType);
 
-  if (isDbConnected()) {
-    const saved = await StudentPoll.findOneAndUpdate(
-      {
-        studentId: params.studentId,
-        hallId: normHall,
-        targetDate: params.targetDate,
-        mealType: normMeal,
-      },
-      { $set: { choice: params.choice } },
-      { upsert: true, new: true }
-    ).lean();
-    return saved;
+  const existing = await StudentPoll.findOne({
+    studentId: params.studentId,
+    hallId: normHall,
+    targetDate: params.targetDate,
+    mealType: normMeal,
+  }).lean();
+
+  if (existing) {
+    const err = new Error('Your response for this meal poll is already locked and cannot be changed.') as Error & {
+      statusCode?: number;
+      existingVote?: unknown;
+    };
+    err.statusCode = 409;
+    err.existingVote = existing;
+    throw err;
   }
 
-  const store = readFallbackStore();
-  const idx = store.polls.findIndex(
-    (p) =>
-      p.studentId === params.studentId &&
-      p.hallId === normHall &&
-      p.targetDate === params.targetDate &&
-      p.mealType === normMeal
-  );
-  const row: SeededStudentPollRow = {
+  const created = await StudentPoll.create({
     studentId: params.studentId,
     hallId: normHall,
     targetDate: params.targetDate,
     mealType: normMeal,
     choice: params.choice,
-  };
-  if (idx >= 0) store.polls[idx] = row;
-  else store.polls.push(row);
-  writeFallbackStore(store);
-  return row;
+  });
+  return created.toObject();
 }
 
 export async function getStudentPollsForStudent(studentId: string, hallId: string, targetDate: string) {
+  await ensureMongoConnected('load student polls');
   const normHall = normalizeHallId(hallId);
-  if (isDbConnected()) {
-    return StudentPoll.find({ studentId, hallId: normHall, targetDate }).lean();
-  }
-  const store = readFallbackStore();
-  return store.polls.filter(
-    (p) => p.studentId === studentId && p.hallId === normHall && p.targetDate === targetDate
-  );
+  return StudentPoll.find({ studentId, hallId: normHall, targetDate }).lean();
 }
 
 export async function getPollSummary(hallId: string, targetDate: string, mealType: string) {
+  await ensureMongoConnected('summarize meal polls');
   const normHall = normalizeHallId(hallId);
   const normMeal = normalizeMealType(mealType);
   const hall = await getHallInfo(normHall);
@@ -163,42 +96,22 @@ export async function getPollSummary(hallId: string, targetDate: string, mealTyp
   let yesCount = 0;
   let noCount = 0;
 
-  if (isDbConnected()) {
-    const agg = await StudentPoll.aggregate([
-      { $match: { hallId: normHall, targetDate, mealType: normMeal } },
-      { $group: { _id: '$choice', count: { $sum: 1 } } },
-    ]);
-    for (const row of agg) {
-      if (row._id === 'YES') yesCount = row.count;
-      if (row._id === 'NO') noCount = row.count;
-    }
-    // If today's live poll only has a few individual student clicks vs realistic hall scale,
-    // use any pre-existing DemandForecast baseline if poll count is tiny and forecast already holds simulated poll counts,
-    // otherwise calculate directly from individual votes cleanly.
-    const existingForecast = await DemandForecast.findOne({
-      hallId: normHall,
-      targetDate,
-      mealType: normMeal,
-    }).lean();
-    if (yesCount + noCount <= 10 && existingForecast && existingForecast.pollYesCount > 10) {
-      yesCount = existingForecast.pollYesCount;
-      noCount = existingForecast.pollNoCount;
-    }
-  } else {
-    const store = readFallbackStore();
-    const matching = store.polls.filter(
-      (p) => p.hallId === normHall && p.targetDate === targetDate && p.mealType === normMeal
-    );
-    yesCount = matching.filter((p) => p.choice === 'YES').length;
-    noCount = matching.filter((p) => p.choice === 'NO').length;
-
-    const existingForecast = store.forecasts.find(
-      (f) => f.hallId === normHall && f.targetDate === targetDate && f.mealType === normMeal
-    );
-    if (existingForecast && existingForecast.pollYesCount > yesCount + noCount) {
-      yesCount = existingForecast.pollYesCount;
-      noCount = existingForecast.pollNoCount;
-    }
+  const agg = await StudentPoll.aggregate([
+    { $match: { hallId: normHall, targetDate, mealType: normMeal } },
+    { $group: { _id: '$choice', count: { $sum: 1 } } },
+  ]);
+  for (const row of agg) {
+    if (row._id === 'YES') yesCount = row.count;
+    if (row._id === 'NO') noCount = row.count;
+  }
+  const existingForecast = await DemandForecast.findOne({
+    hallId: normHall,
+    targetDate,
+    mealType: normMeal,
+  }).lean();
+  if (yesCount + noCount <= 10 && existingForecast && existingForecast.pollYesCount > 10) {
+    yesCount = existingForecast.pollYesCount;
+    noCount = existingForecast.pollNoCount;
   }
 
   // Realistic active poll baseline when testing a fresh date with <= 5 raw clicks
@@ -236,6 +149,7 @@ export async function recordGateScanHeadcount(params: {
   const normHall = normalizeHallId(params.hallId);
   const normMeal = normalizeMealType(params.mealType);
   const actual = Math.max(1, Math.round(params.actualGateScanHeadcount));
+  await ensureMongoConnected('record gate scan headcount');
 
   if (params.studentId && isDbConnected()) {
     try {
@@ -302,49 +216,7 @@ export async function recordGateScanHeadcount(params: {
     });
     return created.toObject();
   }
-
-  const store = readFallbackStore();
-  const fc = store.forecasts.find(
-    (f) => f.hallId === normHall && f.targetDate === params.targetDate && f.mealType === normMeal
-  );
-  if (fc) {
-    const basePred = fc.predictedBeforeMargin ?? fc.predictedHeadcount;
-    fc.actualGateScanHeadcount = actual;
-    fc.forecastError = actual - basePred;
-    fc.mapeErrorPct = Number(((Math.abs(fc.forecastError) / actual) * 100).toFixed(2));
-    writeFallbackStore(store);
-    return fc;
-  }
-  const hall = await getHallInfo(normHall);
-  const created: SeededForecastRow = {
-    forecastId: `fc-${params.targetDate}-${normHall.toLowerCase()}-${normMeal.toLowerCase()}`,
-    hallId: normHall,
-    targetDate: params.targetDate,
-    mealType: normMeal,
-    totalRegistered: hall.registered,
-    pollYesCount: Math.round(actual * 0.95),
-    pollNoCount: Math.round((hall.registered - actual) * 0.4),
-    noResponseCount: Math.max(0, hall.registered - actual),
-    learnedShowUpRate: 0.93,
-    pollEstimate: actual,
-    dayType: 'REGULAR',
-    weather: 'CLEAR',
-    menuPopularityMultiplier: 1.0,
-    predictedHeadcount: actual,
-    predictedBeforeMargin: actual,
-    uncertaintyMargin: 15,
-    headcountToCookFor: actual + 15,
-    dishPrepPlans: [],
-    actualGateScanHeadcount: actual,
-    forecastError: 0,
-    mapeErrorPct: 0,
-    dishNames: [],
-    modelSource: 'PYTHON_ML',
-    excessOrShortageStatus: 'BALANCED',
-  };
-  store.forecasts.unshift(created);
-  writeFallbackStore(store);
-  return created;
+  throw new Error('MongoDB connection required for gate scan headcount.');
 }
 
 export async function saveKitchenEntries(params: {
@@ -456,59 +328,7 @@ export async function saveKitchenEntries(params: {
 
     return docsToSave;
   }
-
-  const store = readFallbackStore();
-  const fc = store.forecasts.find(
-    (f) => f.hallId === normHall && f.targetDate === params.scheduleDate && f.mealType === normMeal
-  );
-  headcountUsed = headcountUsed || fc?.actualGateScanHeadcount || fc?.predictedHeadcount || 650;
-  prepPlans = fc?.dishPrepPlans || [];
-
-  const savedRows: SeededKitchenPrepRow[] = [];
-  for (const item of params.entries) {
-    const foodServedKg = Number(Math.max(0, item.foodMadeKg - item.kitchenSurplusKg).toFixed(2));
-    const foodConsumedKg = Number(Math.max(0, foodServedKg - item.plateWasteKg).toFixed(2));
-    const matchedPlan = prepPlans.find(
-      (p) => p.dishName.toLowerCase() === item.dishName.toLowerCase()
-    );
-    const predictedNeededKg = matchedPlan?.predictedFoodKg ?? foodServedKg;
-
-    let status: 'EXCESS' | 'SHORTAGE' | 'BALANCED' = 'BALANCED';
-    if (item.shortageKg > 0 || item.foodMadeKg - predictedNeededKg < -Math.max(2, predictedNeededKg * 0.08)) {
-      status = 'SHORTAGE';
-    } else if (item.kitchenSurplusKg > 3 || item.foodMadeKg - predictedNeededKg > Math.max(2, predictedNeededKg * 0.08)) {
-      status = 'EXCESS';
-    }
-
-    const row: SeededKitchenPrepRow = {
-      hallId: normHall,
-      scheduleDate: params.scheduleDate,
-      mealType: normMeal,
-      dishName: item.dishName.trim(),
-      foodMadeKg: item.foodMadeKg,
-      kitchenSurplusKg: item.kitchenSurplusKg,
-      shortageKg: item.shortageKg,
-      plateWasteKg: item.plateWasteKg,
-      foodServedKg,
-      foodConsumedKg,
-      actualHeadcount: headcountUsed,
-      predictedNeededKg,
-      excessOrShortageStatus: status,
-      dishRating: item.dishRating ?? 3.8,
-    };
-    const idx = store.kitchenPrepLogs.findIndex(
-      (k) =>
-        k.hallId === normHall &&
-        k.scheduleDate === params.scheduleDate &&
-        k.mealType === normMeal &&
-        k.dishName.toLowerCase() === row.dishName.toLowerCase()
-    );
-    if (idx >= 0) store.kitchenPrepLogs[idx] = row;
-    else store.kitchenPrepLogs.push(row);
-    savedRows.push(row);
-  }
-  writeFallbackStore(store);
-  return savedRows;
+  throw new Error('MongoDB connection required for saving kitchen prep logs.');
 }
 
 export async function saveGeneratedForecast(forecastPayload: {
@@ -539,47 +359,24 @@ export async function saveGeneratedForecast(forecastPayload: {
   const normMeal = normalizeMealType(forecastPayload.mealType);
   const forecastId = `fc-${forecastPayload.targetDate}-${normHall.toLowerCase()}-${normMeal.toLowerCase()}`;
 
-  if (isDbConnected()) {
-    const saved = await DemandForecast.findOneAndUpdate(
-      { forecastId },
-      {
-        $set: {
-          ...forecastPayload,
-          hallId: normHall,
-          mealType: normMeal,
-          forecastId,
-        },
+  await ensureMongoConnected('save generated forecast');
+  const saved = await DemandForecast.findOneAndUpdate(
+    { forecastId },
+    {
+      $set: {
+        ...forecastPayload,
+        hallId: normHall,
+        mealType: normMeal,
+        forecastId,
       },
-      { upsert: true, new: true }
-    ).lean();
-    return saved;
-  }
-
-  const store = readFallbackStore();
-  const existingIdx = store.forecasts.findIndex((f) => f.forecastId === forecastId);
-  const existingActual = existingIdx >= 0 ? store.forecasts[existingIdx].actualGateScanHeadcount : undefined;
-  const row: any = {
-    ...forecastPayload,
-    hallId: normHall,
-    mealType: normMeal,
-    forecastId,
-    ...(existingActual
-      ? {
-          actualGateScanHeadcount: existingActual,
-          forecastError: existingActual - forecastPayload.predictedBeforeMargin,
-          mapeErrorPct: Number(
-            ((Math.abs(existingActual - forecastPayload.predictedBeforeMargin) / existingActual) * 100).toFixed(2)
-          ),
-        }
-      : {}),
-  };
-  if (existingIdx >= 0) store.forecasts[existingIdx] = row;
-  else store.forecasts.unshift(row);
-  writeFallbackStore(store);
-  return row;
+    },
+    { upsert: true, new: true }
+  ).lean();
+  return saved;
 }
 
 export async function exportHistoryForMl() {
+  await ensureMongoConnected('export ML history');
   if (isDbConnected()) {
     const [forecasts, kitchenLogs, feedbackDocs] = await Promise.all([
       DemandForecast.find({ actualGateScanHeadcount: { $gt: 0 } })
@@ -633,7 +430,7 @@ export async function exportHistoryForMl() {
       dishNames:
         f.dishNames && f.dishNames.length > 0
           ? f.dishNames
-          : (f.dishPrepPlans || []).map((p) => p.dishName),
+          : (f.dishPrepPlans || []).map((p: any) => p.dishName),
     }));
 
     const dishHistory = kitchenLogs.map((k) => {
@@ -661,54 +458,5 @@ export async function exportHistoryForMl() {
       storageSource: 'MONGODB' as const,
     };
   }
-
-  const store = readFallbackStore();
-  const scoredForecasts = store.forecasts.filter(
-    (f) => typeof f.actualGateScanHeadcount === 'number' && f.actualGateScanHeadcount > 0
-  );
-
-  const dishRatingMap: Record<string, number[]> = {};
-  for (const fb of store.feedbacks) {
-    for (const [dish, val] of Object.entries(fb.dishRatings || {})) {
-      if (!dishRatingMap[dish]) dishRatingMap[dish] = [];
-      dishRatingMap[dish].push(Number(val));
-    }
-  }
-
-  const mealHistory = scoredForecasts.map((f) => ({
-    hallId: f.hallId,
-    scheduleDate: f.targetDate,
-    mealType: f.mealType,
-    dayType: f.dayType,
-    weather: f.weather,
-    registeredStudents: f.totalRegistered,
-    pollYesCount: f.pollYesCount,
-    pollNoCount: f.pollNoCount,
-    noResponseCount: f.noResponseCount,
-    actualGateScanHeadcount: f.actualGateScanHeadcount,
-    predictedHeadcount: f.predictedBeforeMargin ?? f.predictedHeadcount,
-    dishNames: f.dishNames,
-  }));
-
-  const dishHistory = store.kitchenPrepLogs.map((k) => ({
-    hallId: k.hallId,
-    scheduleDate: k.scheduleDate,
-    mealType: k.mealType,
-    dishName: k.dishName,
-    foodMadeKg: k.foodMadeKg,
-    kitchenSurplusKg: k.kitchenSurplusKg,
-    shortageKg: k.shortageKg,
-    plateWasteKg: k.plateWasteKg,
-    actualHeadcount: k.actualHeadcount,
-    predictedNeededKg: k.predictedNeededKg,
-    dishRating: k.dishRating,
-  }));
-
-  return {
-    mealHistory,
-    dishHistory,
-    dishRatingMap,
-    recentForecasts: store.forecasts.slice(0, 20),
-    storageSource: 'FALLBACK_JSON' as const,
-  };
+  throw new Error('MongoDB connection required for ML history.');
 }

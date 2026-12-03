@@ -1,7 +1,9 @@
 "use client";
 
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import styles from "./managerNotifications.module.css";
+import adminStyles from "../../mess-admin/notifications/adminNotifications.module.css";
+import MarkdownEditor from "../../../components/MarkdownEditor";
 import MarkdownNotificationBody from "../../../components/MarkdownNotificationBody";
 import { stripMarkdownAndTags } from "../../../lib/markdownFormatting";
 import {
@@ -16,12 +18,20 @@ type NotificationItem = CampusNotificationItem;
 
 type TabType = "all" | "sent" | "admin" | "urgent";
 
+function getScopedAudienceLabel(rawHall: string): string {
+  const match = rawHall.trim().match(/(BH|GH)-?0*(\d+)/i);
+  if (match) {
+    return `${match[1].toUpperCase()}-${String(Number(match[2])).padStart(2, "0")} Students Only`;
+  }
+  return `${rawHall || "Assigned"} Students Only`;
+}
+
 export default function MessManagerNotificationsPage() {
+  const composerRef = useRef<HTMLDivElement>(null);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<TabType>("all");
   const [searchQuery, setSearchQuery] = useState("");
-  const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Manager identity from localStorage
@@ -33,9 +43,9 @@ export default function MessManagerNotificationsPage() {
   const [formTitle, setFormTitle] = useState("");
   const [formCategory, setFormCategory] = useState<NotificationItem["category"]>("announcement");
   const [formPriority, setFormPriority] = useState<NotificationItem["priority"]>("normal");
-  const [formTarget, setFormTarget] = useState<"All Students" | "Specific Dining Hall">("Specific Dining Hall");
   const [formBody, setFormBody] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
+  const [formSuccess, setFormSuccess] = useState<string | null>(null);
 
   const fetchNotifications = useCallback(
     async (overrideHallId?: string, overrideManagerId?: string) => {
@@ -141,16 +151,18 @@ export default function MessManagerNotificationsPage() {
     });
   }, [notifications, activeTab, searchQuery, managerId]);
 
-  // Submit New Broadcast Announcement
+  // Submit New Hostel-Scoped Broadcast Announcement
   const handleCreateBroadcast = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formTitle.trim() || !formBody.trim()) {
-      setFormError("Please enter both a title and the announcement message.");
+      setFormError("Please enter both a title and notification body.");
+      setFormSuccess(null);
       return;
     }
 
     setIsSubmitting(true);
     setFormError(null);
+    setFormSuccess(null);
 
     const payload: CreateCampusNotificationPayload = {
       title: formTitle.trim(),
@@ -161,30 +173,50 @@ export default function MessManagerNotificationsPage() {
       senderId: managerId,
       senderName: `${managerName} (Mess Manager - ${hallId})`,
       senderHallId: hallId,
-      targetAudience: formTarget,
-      targetHallId: formTarget === "Specific Dining Hall" ? hallId : undefined,
+      targetAudience: "Specific Dining Hall",
+      targetHallId: hallId,
     };
 
     try {
-      const { data } = await createCampusNotification(payload);
+      const { data, source } = await createCampusNotification(payload);
 
       // Add to local state immediately
       setNotifications((prev) => [
         data,
         ...prev.filter((n) => n.notificationId !== data.notificationId),
       ]);
-      setIsModalOpen(false);
       setFormTitle("");
       setFormBody("");
       setFormCategory("announcement");
       setFormPriority("normal");
-      setFormTarget("Specific Dining Hall");
+      setFormSuccess(
+        source === "server"
+          ? `Announcement broadcast to ${getScopedAudienceLabel(hallId)}.`
+          : `Announcement published to ${getScopedAudienceLabel(hallId)}.`
+      );
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Failed to broadcast announcement.";
       setFormError(msg);
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const handleClearComposer = () => {
+    setFormTitle("");
+    setFormBody("");
+    setFormError(null);
+    setFormSuccess(null);
+  };
+
+  const handleReuseInEditor = (item: NotificationItem) => {
+    setFormTitle(item.title);
+    setFormBody(item.body);
+    setFormCategory(item.category);
+    setFormPriority(item.priority);
+    setFormError(null);
+    setFormSuccess(null);
+    composerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
   // Delete Announcement
@@ -195,32 +227,157 @@ export default function MessManagerNotificationsPage() {
     setNotifications((prev) => prev.filter((n) => n.notificationId !== notificationId));
   };
 
+  const scopedAudienceLabel = getScopedAudienceLabel(hallId);
+
   return (
     <div className={styles.pageContainer}>
-      {/* Top Header & Broadcast Action */}
-      <div className={styles.topHeaderSection}>
-        <div className={styles.headerTitleBlock}>
-          <h1>Dining Hall Announcements</h1>
-          <p>
-            Broadcast notices directly to students of {hallId} or campus-wide, and review
-            directives from the Mess Administrator.
-          </p>
-        </div>
+      {/* Inline Markdown Composer Workspace (matching Admin composer, scoped to assigned hostel students) */}
+      <div
+        ref={composerRef}
+        className={adminStyles.composerCard}
+        style={{ marginBottom: "1.75rem" }}
+      >
+        <form onSubmit={handleCreateBroadcast} className={adminStyles.composerForm}>
+          {/* Subject / Title */}
+          <div className={adminStyles.titleInputRow}>
+            <label htmlFor="manager-form-title" className={adminStyles.fieldLabel}>
+              Notification Title *
+            </label>
+            <input
+              id="manager-form-title"
+              type="text"
+              placeholder="e.g. Special Dinner Feast or Updated Serving Timings"
+              value={formTitle}
+              onChange={(e) => {
+                setFormTitle(e.target.value);
+                if (formError) setFormError(null);
+                if (formSuccess) setFormSuccess(null);
+              }}
+              className={adminStyles.titleInput}
+            />
+          </div>
 
-        <button
-          onClick={() => {
-            setFormError(null);
-            setIsModalOpen(true);
-          }}
-          className={styles.broadcastActionBtn}
-          id="btn-broadcast-announcement"
-        >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-            <line x1="12" y1="5" x2="12" y2="19" />
-            <line x1="5" y1="12" x2="19" y2="12" />
-          </svg>
-          + Broadcast Announcement
-        </button>
+          {/* Target Audience (locked to manager's dining hall students), Category, Priority */}
+          <div className={adminStyles.metaGrid}>
+            <div className={adminStyles.metaField}>
+              <label htmlFor="manager-form-target" className={adminStyles.fieldLabel}>
+                Target Audience
+              </label>
+              <select
+                id="manager-form-target"
+                value={hallId}
+                disabled
+                aria-readonly="true"
+                className={adminStyles.formSelect}
+                style={{ backgroundColor: "#f8fafc", color: "#334155", cursor: "not-allowed" }}
+              >
+                <option value={hallId}>{scopedAudienceLabel}</option>
+              </select>
+            </div>
+
+            <div className={adminStyles.metaField}>
+              <label htmlFor="manager-form-category" className={adminStyles.fieldLabel}>
+                Category
+              </label>
+              <select
+                id="manager-form-category"
+                value={formCategory}
+                onChange={(e) =>
+                  setFormCategory(e.target.value as NotificationItem["category"])
+                }
+                className={adminStyles.formSelect}
+              >
+                <option value="announcement">Announcement</option>
+                <option value="timing">Meal Timings</option>
+                <option value="menu">Menu &amp; Special Meals</option>
+                <option value="waste">Waste Management &amp; Hygiene</option>
+                <option value="attendance">Attendance &amp; Polls</option>
+                <option value="general">General Notice</option>
+              </select>
+            </div>
+
+            <div className={adminStyles.metaField}>
+              <label htmlFor="manager-form-priority" className={adminStyles.fieldLabel}>
+                Priority Level
+              </label>
+              <select
+                id="manager-form-priority"
+                value={formPriority}
+                onChange={(e) =>
+                  setFormPriority(e.target.value as NotificationItem["priority"])
+                }
+                className={adminStyles.formSelect}
+              >
+                <option value="normal">Normal Notice</option>
+                <option value="high">High Priority</option>
+                <option value="urgent">Urgent Announcement</option>
+              </select>
+            </div>
+          </div>
+
+          {/* Rich Markdown Editor Toolbar & Split Preview */}
+          <div className={adminStyles.editorSection}>
+            <label htmlFor="manager-form-body" className={adminStyles.fieldLabel}>
+              Notification Body *
+            </label>
+            <MarkdownEditor
+              id="manager-form-body"
+              value={formBody}
+              onChange={(next) => {
+                setFormBody(next);
+                if (formError) setFormError(null);
+                if (formSuccess) setFormSuccess(null);
+              }}
+              defaultViewMode="split"
+              minHeight={220}
+            />
+          </div>
+
+          {/* Status Feedback + Publish Actions */}
+          <div className={adminStyles.composerFooter}>
+            <div className={adminStyles.statusFeedbackWrap}>
+              {formError && <div className={adminStyles.errorBanner}>{formError}</div>}
+              {!formError && formSuccess && (
+                <div className={adminStyles.successBanner}>{formSuccess}</div>
+              )}
+            </div>
+
+            <div className={adminStyles.composerActions}>
+              {(formTitle || formBody) && (
+                <button
+                  type="button"
+                  onClick={handleClearComposer}
+                  disabled={isSubmitting}
+                  className={adminStyles.clearDraftBtn}
+                >
+                  Clear
+                </button>
+              )}
+
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className={adminStyles.broadcastActionBtn}
+                id="btn-broadcast-announcement"
+              >
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="m22 2-7 20-4-9-9-4Z" />
+                  <path d="M22 2 11 13" />
+                </svg>
+                {isSubmitting ? "Publishing..." : "Publish Notification"}
+              </button>
+            </div>
+          </div>
+        </form>
       </div>
 
       {/* KPI Stats Grid */}
@@ -249,18 +406,6 @@ export default function MessManagerNotificationsPage() {
           <div className={styles.kpiInfo}>
             <span className={styles.kpiValue}>{adminDirectivesCount}</span>
             <span className={styles.kpiLabel}>Admin Directives</span>
-          </div>
-        </div>
-
-        <div className={styles.kpiCard}>
-          <div className={`${styles.kpiIconWrapper} ${styles.iconPurple}`}>
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M3 21h18M3 10h18M5 10v11M19 10v11M9 10v11M15 10v11M12 3l9 7H3l9-7z" />
-            </svg>
-          </div>
-          <div className={styles.kpiInfo}>
-            <span className={styles.kpiValue}>{hallId}</span>
-            <span className={styles.kpiLabel}>Assigned Dining Hall</span>
           </div>
         </div>
 
@@ -391,158 +536,36 @@ export default function MessManagerNotificationsPage() {
                     Issued by: <strong>{item.senderName}</strong>
                   </span>
 
-                  {isSentByMe && (
+                  <div className={adminStyles.cardFooterActions}>
                     <button
-                      onClick={() => handleDeleteNotification(item.notificationId)}
-                      className={styles.deleteBtn}
-                      title="Revoke / Delete Announcement"
+                      type="button"
+                      onClick={() => handleReuseInEditor(item)}
+                      className={adminStyles.reuseBtn}
+                      title="Load into composer"
                     >
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <polyline points="3 6 5 6 21 6" />
-                        <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                      </svg>
-                      Delete
+                      Reuse
                     </button>
-                  )}
+
+                    {isSentByMe && (
+                      <button
+                        onClick={() => handleDeleteNotification(item.notificationId)}
+                        className={styles.deleteBtn}
+                        title="Revoke / Delete Announcement"
+                      >
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <polyline points="3 6 5 6 21 6" />
+                          <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                        </svg>
+                        Delete
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             );
           })
         )}
       </div>
-
-      {/* Compose Announcement Modal */}
-      {isModalOpen && (
-        <div className={styles.modalBackdrop}>
-          <div className={styles.modalDialog}>
-            <div className={styles.modalHeader}>
-              <h2>+ Broadcast New Announcement</h2>
-              <button
-                onClick={() => setIsModalOpen(false)}
-                className={styles.closeModalBtn}
-                aria-label="Close modal"
-              >
-                &times;
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateBroadcast}>
-              <div className={styles.modalBody}>
-                {formError && (
-                  <div
-                    style={{
-                      padding: "10px 14px",
-                      backgroundColor: "#fee2e2",
-                      border: "1px solid #fca5a5",
-                      borderRadius: "8px",
-                      color: "#b91c1c",
-                      fontSize: "0.85rem",
-                    }}
-                  >
-                    {formError}
-                  </div>
-                )}
-
-                <div className={styles.formGroup}>
-                  <label htmlFor="form-title">Announcement Title *</label>
-                  <input
-                    id="form-title"
-                    type="text"
-                    required
-                    placeholder="e.g. Special Feast on Friday or Clean Tray Notice"
-                    value={formTitle}
-                    onChange={(e) => setFormTitle(e.target.value)}
-                    className={styles.formInput}
-                  />
-                </div>
-
-                <div className={styles.formRow}>
-                  <div className={styles.formGroup}>
-                    <label htmlFor="form-target">Target Audience *</label>
-                    <select
-                      id="form-target"
-                      value={formTarget}
-                      onChange={(e) =>
-                        setFormTarget(e.target.value as "All Students" | "Specific Dining Hall")
-                      }
-                      className={styles.formSelect}
-                    >
-                      <option value="Specific Dining Hall">
-                        My Dining Hall ({hallId} Students)
-                      </option>
-                      <option value="All Students">All Students (Campus-wide)</option>
-                    </select>
-                  </div>
-
-                  <div className={styles.formGroup}>
-                    <label htmlFor="form-category">Category</label>
-                    <select
-                      id="form-category"
-                      value={formCategory}
-                      onChange={(e) =>
-                        setFormCategory(e.target.value as NotificationItem["category"])
-                      }
-                      className={styles.formSelect}
-                    >
-                      <option value="announcement">Announcement</option>
-                      <option value="menu">Menu &amp; Dishes</option>
-                      <option value="timing">Meal Timings</option>
-                      <option value="waste">Food Waste &amp; Cleanliness</option>
-                      <option value="general">General Notice</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className={styles.formGroup}>
-                  <label htmlFor="form-priority">Priority Level</label>
-                  <select
-                    id="form-priority"
-                    value={formPriority}
-                    onChange={(e) =>
-                      setFormPriority(e.target.value as NotificationItem["priority"])
-                    }
-                    className={styles.formSelect}
-                  >
-                    <option value="normal">Normal Priority</option>
-                    <option value="high">High Priority</option>
-                    <option value="urgent">Urgent Announcement</option>
-                  </select>
-                </div>
-
-                <div className={styles.formGroup}>
-                  <label htmlFor="form-body">Announcement Message / Description *</label>
-                  <textarea
-                    id="form-body"
-                    required
-                    rows={4}
-                    placeholder="Type the message that will be broadcast to the selected students..."
-                    value={formBody}
-                    onChange={(e) => setFormBody(e.target.value)}
-                    className={styles.formTextarea}
-                  />
-                </div>
-              </div>
-
-              <div className={styles.modalFooter}>
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  className={styles.cancelBtn}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className={styles.submitBtn}
-                >
-                  {isSubmitting ? "Broadcasting..." : "Broadcast Announcement"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

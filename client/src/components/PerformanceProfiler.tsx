@@ -7,9 +7,7 @@ export const onRenderProfile: ProfilerOnRenderCallback = (
   id,
   phase,
   actualDuration,
-  baseDuration,
-  startTime,
-  commitTime
+  baseDuration
 ) => {
   // Flag slow renders exceeding 16.6ms (1 frame budget at 60fps)
   if (process.env.NODE_ENV === "development" && actualDuration > 16) {
@@ -29,6 +27,10 @@ interface PerformanceProfilerProps {
 }
 
 export default function PerformanceProfiler({ id, children }: PerformanceProfilerProps) {
+  if (process.env.NEXT_PUBLIC_ENABLE_PROFILER !== "true") {
+    return <>{children}</>;
+  }
+
   return (
     <Profiler id={id} onRender={onRenderProfile}>
       {children}

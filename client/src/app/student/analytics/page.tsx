@@ -1,10 +1,18 @@
 "use client";
 
+import { syncStudentAttendanceCacheFromDb } from "@/lib/studentDataApi";
+
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import dynamic from "next/dynamic";
 import styles from "./analytics.module.css";
 import PerformanceProfiler from "@/components/PerformanceProfiler";
-import { DEFAULT_STUDENTS, type MealPlanType } from "@/app/mess-admin/students/studentsData";
+import {
+  clearAllStudentPortalLocalData,
+  isStudentsCleared,
+  loadStoredStudents,
+  type MealPlanType,
+} from "@/app/mess-admin/students/studentsData";
+import { getApiBaseUrl } from "../menu/menuSyncHelper";
 import {
   analyzeMealHistoryLocally,
   type LiveScanRecord,
@@ -156,6 +164,7 @@ export default function MealAnalyticsPage() {
   const [isYearDropdownOpen, setIsYearDropdownOpen] = useState<boolean>(false);
 
   // Student identity & AI Meal Plan Advisor state
+  const [isPortalCleared, setIsPortalCleared] = useState<boolean>(false);
   const [studentName, setStudentName] = useState<string>("Tharun Neela");
   const [currentPlan, setCurrentPlan] = useState<MealPlanType>("4 Meal");
   const [liveScans, setLiveScans] = useState<LiveScanRecord[]>([]);
@@ -185,6 +194,24 @@ export default function MealAnalyticsPage() {
   });
 
   useEffect(() => {
+    if (isPortalCleared) {
+      let cancelled = false;
+      void Promise.resolve().then(() => {
+        if (!cancelled) {
+          setCounts({
+            accessed: 0,
+            missed: 0,
+            moneyLost: 0,
+            waste: 0,
+            attendance: 0,
+          });
+        }
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+
     const prefersReducedMotion =
       typeof window !== "undefined" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -242,7 +269,7 @@ export default function MealAnalyticsPage() {
         cancelAnimationFrame(animationFrameId);
       }
     };
-  }, []);
+  }, [isPortalCleared]);
 
   const runAiMealPlanAnalysis = useCallback(
     async (scans: LiveScanRecord[], plan: MealPlanType, name: string) => {
@@ -289,6 +316,32 @@ export default function MealAnalyticsPage() {
       await Promise.resolve();
       if (!active) return;
 
+      if (isStudentsCleared()) {
+        setIsPortalCleared(true);
+        setLiveScans([]);
+        setStudentName("Student");
+        return;
+      }
+
+      try {
+        const studentRes = await fetch(`${getApiBaseUrl()}/students`, { cache: "no-store" });
+        const studentJson = await studentRes.json().catch(() => ({}));
+        if (studentRes.ok && studentJson?.cleared) {
+          clearAllStudentPortalLocalData();
+          if (active) {
+            setIsPortalCleared(true);
+            setLiveScans([]);
+            setStudentName("Student");
+          }
+          return;
+        }
+      } catch {
+        // Offline check handled via localStorage
+      }
+
+      if (!active) return;
+      setIsPortalCleared(false);
+
       let resolvedName = "Tharun Neela";
       let resolvedPlan: MealPlanType = "4 Meal";
       let scans: LiveScanRecord[] = [];
@@ -296,12 +349,16 @@ export default function MealAnalyticsPage() {
       try {
         const userId = localStorage.getItem("lpu_user_id") || "12204918";
         const storedName = localStorage.getItem("lpu_user_name");
-        const matchedStudent = DEFAULT_STUDENTS.find((s) => s.registrationNo === userId);
+        const localStudents = loadStoredStudents();
+        const matchedStudent = localStudents.find(
+          (s) => s.registrationNo.toLowerCase() === userId.toLowerCase()
+        );
         if (matchedStudent) {
           resolvedName = matchedStudent.name;
           resolvedPlan = matchedStudent.mealType;
+        } else if (storedName) {
+          resolvedName = storedName;
         }
-        if (storedName) resolvedName = storedName;
 
         const rawScans = localStorage.getItem(ATTENDANCE_STORAGE_KEY);
         if (rawScans) {
@@ -325,11 +382,14 @@ export default function MealAnalyticsPage() {
     const handleSync = () => {
       void loadStudentScanContext();
     };
+    void syncStudentAttendanceCacheFromDb();
     window.addEventListener("mealAttendanceUpdated", handleSync);
+    window.addEventListener("studentsUpdated", handleSync);
     window.addEventListener("storage", handleSync);
     return () => {
       active = false;
       window.removeEventListener("mealAttendanceUpdated", handleSync);
+      window.removeEventListener("studentsUpdated", handleSync);
       window.removeEventListener("storage", handleSync);
     };
   }, [runAiMealPlanAnalysis]);
@@ -620,7 +680,17 @@ export default function MealAnalyticsPage() {
 
           {/* Grouped Bar Chart Render (Code-Split & Dynamically Loaded) */}
           <MealAnalyticsChart
-            data={MONTHLY_MEAL_ACCESS_DATA}
+            data={
+              isPortalCleared
+                ? MONTHLY_MEAL_ACCESS_DATA.map((m) => ({
+                    ...m,
+                    breakfast: 0,
+                    lunch: 0,
+                    snacks: 0,
+                    dinner: 0,
+                  }))
+                : MONTHLY_MEAL_ACCESS_DATA
+            }
             selectedFilter={selectedFilter}
           />
         </div>
@@ -706,7 +776,13 @@ export default function MealAnalyticsPage() {
                 <polyline points="17 6 23 6 23 12" />
               </svg>
               <span>
-                Attendance is <strong className={styles.gaugeHighlight}>8.5%</strong> more than last Month
+                {isPortalCleared ? (
+                  "Student meal data cleared"
+                ) : (
+                  <>
+                    Attendance is <strong className={styles.gaugeHighlight}>8.5%</strong> more than last Month
+                  </>
+                )}
               </span>
             </div>
           </div>
@@ -728,13 +804,6 @@ export default function MealAnalyticsPage() {
                 <div>
                   <h3 className={styles.aiCardTitle}>
                     <span>AI Plan Advisor</span>
-                    <span className={styles.aiEngineTag}>
-                      {isAnalyzingPlan
-                        ? "Analyzing..."
-                        : planRecommendation.source === "nvidia-nim"
-                          ? "NVIDIA AI"
-                          : "Smart AI"}
-                    </span>
                   </h3>
                   <p className={styles.aiCardSubtitle}>
                     Next-year plan suggestion from your scan &amp; approval history
@@ -752,7 +821,14 @@ export default function MealAnalyticsPage() {
 
             {/* Per-Meal Approved Scan Rates (2x2 compact grid) */}
             <div className={styles.aiSessionGrid}>
-              {planRecommendation.sessionMetrics.map((m) => {
+              {(isPortalCleared
+                ? planRecommendation.sessionMetrics.map((m) => ({
+                    ...m,
+                    attendancePercent: 0,
+                    approvedScans: 0,
+                  }))
+                : planRecommendation.sessionMetrics
+              ).map((m) => {
                 const isLow = m.attendancePercent < 45;
                 return (
                   <div
@@ -769,7 +845,13 @@ export default function MealAnalyticsPage() {
                     <div className={styles.aiProgressTrack}>
                       <div
                         className={isLow ? styles.aiProgressFillLow : styles.aiProgressFillGood}
-                        style={{ width: `${Math.min(100, Math.max(4, m.attendancePercent))}%` }}
+                        style={{
+                          width: `${
+                            isPortalCleared
+                              ? 0
+                              : Math.min(100, Math.max(4, m.attendancePercent))
+                          }%`,
+                        }}
                       />
                     </div>
                   </div>
@@ -778,7 +860,9 @@ export default function MealAnalyticsPage() {
             </div>
 
             <p className={styles.aiInterpretationText}>
-              {planRecommendation.interpretation}
+              {isPortalCleared
+                ? "Student records and meal scan history have been deleted by the Mess Administrator."
+                : planRecommendation.interpretation}
             </p>
 
             <div className={styles.aiCardFooterRow}>
@@ -847,53 +931,66 @@ export default function MealAnalyticsPage() {
               role="img"
               aria-label="Daily food wastage donut chart showing 83kg across Dinner, Lunch, and Breakfast"
             >
-              {/* Dinner Slice: Orange (50%) on Right */}
-              <path
-                d={orangePath}
-                fill="#f36f21"
-                stroke="#ffffff"
-                strokeWidth="2.5"
-                className={styles.donutSegment}
-                onMouseEnter={() => setHoveredSlice("Dinner")}
-                onMouseLeave={() => setHoveredSlice(null)}
-                style={{
-                  opacity: hoveredSlice && hoveredSlice !== "Dinner" ? 0.6 : 1,
-                }}
-              >
-                <title>Dinner: 41.5 kg (50%)</title>
-              </path>
+              {isPortalCleared ? (
+                <circle
+                  cx={cx}
+                  cy={cy}
+                  r={(rOuter + rInner) / 2}
+                  fill="none"
+                  stroke="#e5e7eb"
+                  strokeWidth={rOuter - rInner}
+                />
+              ) : (
+                <>
+                  {/* Dinner Slice: Orange (50%) on Right */}
+                  <path
+                    d={orangePath}
+                    fill="#f36f21"
+                    stroke="#ffffff"
+                    strokeWidth="2.5"
+                    className={styles.donutSegment}
+                    onMouseEnter={() => setHoveredSlice("Dinner")}
+                    onMouseLeave={() => setHoveredSlice(null)}
+                    style={{
+                      opacity: hoveredSlice && hoveredSlice !== "Dinner" ? 0.6 : 1,
+                    }}
+                  >
+                    <title>Dinner: 41.5 kg (50%)</title>
+                  </path>
 
-              {/* Lunch Slice: White/Cream (30%) on Bottom-Left */}
-              <path
-                d={whitePath}
-                fill="#fbf6ee"
-                stroke="#e2e8f0"
-                strokeWidth="2.5"
-                className={styles.donutSegment}
-                onMouseEnter={() => setHoveredSlice("Lunch")}
-                onMouseLeave={() => setHoveredSlice(null)}
-                style={{
-                  opacity: hoveredSlice && hoveredSlice !== "Lunch" ? 0.6 : 1,
-                }}
-              >
-                <title>Lunch: 24.9 kg (30%)</title>
-              </path>
+                  {/* Lunch Slice: White/Cream (30%) on Bottom-Left */}
+                  <path
+                    d={whitePath}
+                    fill="#fbf6ee"
+                    stroke="#e2e8f0"
+                    strokeWidth="2.5"
+                    className={styles.donutSegment}
+                    onMouseEnter={() => setHoveredSlice("Lunch")}
+                    onMouseLeave={() => setHoveredSlice(null)}
+                    style={{
+                      opacity: hoveredSlice && hoveredSlice !== "Lunch" ? 0.6 : 1,
+                    }}
+                  >
+                    <title>Lunch: 24.9 kg (30%)</title>
+                  </path>
 
-              {/* Breakfast Slice: Blue (20%) on Top-Left */}
-              <path
-                d={bluePath}
-                fill="#2563eb"
-                stroke="#ffffff"
-                strokeWidth="2.5"
-                className={styles.donutSegment}
-                onMouseEnter={() => setHoveredSlice("Breakfast")}
-                onMouseLeave={() => setHoveredSlice(null)}
-                style={{
-                  opacity: hoveredSlice && hoveredSlice !== "Breakfast" ? 0.6 : 1,
-                }}
-              >
-                <title>Breakfast: 16.6 kg (20%)</title>
-              </path>
+                  {/* Breakfast Slice: Blue (20%) on Top-Left */}
+                  <path
+                    d={bluePath}
+                    fill="#2563eb"
+                    stroke="#ffffff"
+                    strokeWidth="2.5"
+                    className={styles.donutSegment}
+                    onMouseEnter={() => setHoveredSlice("Breakfast")}
+                    onMouseLeave={() => setHoveredSlice(null)}
+                    style={{
+                      opacity: hoveredSlice && hoveredSlice !== "Breakfast" ? 0.6 : 1,
+                    }}
+                  >
+                    <title>Breakfast: 16.6 kg (20%)</title>
+                  </path>
+                </>
+              )}
             </svg>
 
             {/* Centered Total Stat ("Daily Wastage" removed above 83) */}
@@ -920,7 +1017,10 @@ export default function MealAnalyticsPage() {
 
           {/* Legend List at the Bottom - Reordered: (Breakfast, Lunch, Snack, Dinner) */}
           <div className={styles.legendList}>
-            {DAILY_WASTE_DATA.map((item) => (
+            {(isPortalCleared
+              ? DAILY_WASTE_DATA.map((item) => ({ ...item, weightKg: 0, percentage: 0 }))
+              : DAILY_WASTE_DATA
+            ).map((item) => (
               <div
                 key={item.name}
                 className={styles.legendItem}
@@ -992,7 +1092,10 @@ export default function MealAnalyticsPage() {
             </div>
 
             <div className={styles.modalDetailRows}>
-              {DAILY_WASTE_DATA.map((item) => (
+              {(isPortalCleared
+              ? DAILY_WASTE_DATA.map((item) => ({ ...item, weightKg: 0, percentage: 0 }))
+              : DAILY_WASTE_DATA
+            ).map((item) => (
                 <div key={item.name} className={styles.modalDetailItem}>
                   <div className={styles.modalDetailLeft}>
                     <span

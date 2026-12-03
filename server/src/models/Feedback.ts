@@ -77,4 +77,8 @@ const FeedbackSchema = new Schema<IFeedback>(
   { timestamps: true }
 );
 
-export const Feedback = mongoose.model<IFeedback>('Feedback', FeedbackSchema);
+FeedbackSchema.index({ hallId: 1, dateKey: -1, mealType: 1 });
+FeedbackSchema.index({ studentId: 1, dateKey: -1 });
+
+export const Feedback =
+  mongoose.models.Feedback || mongoose.model<IFeedback>('Feedback', FeedbackSchema);

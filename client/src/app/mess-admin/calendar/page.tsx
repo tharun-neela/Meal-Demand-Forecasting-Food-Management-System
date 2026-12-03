@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Calendar,
   CalendarDays,
@@ -23,15 +23,19 @@ import {
   CALENDAR_STORAGE_KEY,
   CalendarEntry,
   CalendarEntryType,
+  deleteCalendarEventFromDb,
+  fetchCalendarEventsFromDb,
   formatReadableDate,
   FULL_WEEKDAY_NAMES,
   getDaysInMonth,
   INITIAL_CALENDAR_ENTRIES,
   MONTH_NAMES,
+  saveCalendarEventToDb,
   SHORT_MONTH_NAMES,
   toDateKey,
   WEEKDAY_MON_FIRST,
 } from "./calendarData";
+import { useRealtimeSync } from "../../../lib/realtimeSync";
 
 type FilterTab = "all" | CalendarEntryType;
 type CalendarViewMode = "month" | "year";
@@ -137,6 +141,47 @@ export default function CalendarPage() {
   const [formDescription, setFormDescription] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
 
+  const persistEntries = useCallback((next: CalendarEntry[]) => {
+    setEntries(next);
+    try {
+      localStorage.setItem(CALENDAR_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, []);
+
+  const refreshCalendarFromDb = useCallback(async () => {
+    try {
+      const dbList = await fetchCalendarEventsFromDb();
+      if (dbList.length > 0) {
+        persistEntries(dbList);
+        return;
+      }
+      persistEntries([]);
+    } catch {
+      // Fallback to localStorage snapshot if offline
+      try {
+        const raw = localStorage.getItem(CALENDAR_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            setEntries(parsed);
+          }
+        }
+      } catch {
+        // keep defaults
+      }
+    }
+  }, [persistEntries]);
+
+  useRealtimeSync(["calendar", "diningHalls"], () => {
+    void refreshCalendarFromDb();
+    const halls = loadDiningHalls().map((h) => h.name);
+    if (halls.length > 0) {
+      setDiningHallOptions(["All Dining Halls", ...halls]);
+    }
+  });
+
   // Hydrate live clock date, persisted entries & dining halls strictly on client after mount
   useEffect(() => {
     let active = true;
@@ -158,17 +203,8 @@ export default function CalendarPage() {
         fullLabel: `${FULL_WEEKDAY_NAMES[now.getDay()]}, ${MONTH_NAMES[m]} ${d}, ${y}`,
       });
 
-      try {
-        const raw = localStorage.getItem(CALENDAR_STORAGE_KEY);
-        if (raw && active) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed)) {
-            setEntries(parsed);
-          }
-        }
-      } catch {
-        // fallback to defaults
-      }
+      await refreshCalendarFromDb();
+      if (!active) return;
 
       const halls = loadDiningHalls().map((h) => h.name);
       if (active && halls.length > 0) {
@@ -189,16 +225,7 @@ export default function CalendarPage() {
       active = false;
       window.removeEventListener("diningHallsUpdated", handleHallsChange);
     };
-  }, []);
-
-  const persistEntries = (next: CalendarEntry[]) => {
-    setEntries(next);
-    try {
-      localStorage.setItem(CALENDAR_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // ignore storage quota errors
-    }
-  };
+  }, [refreshCalendarFromDb]);
 
   // Close modals on Escape
   useEffect(() => {
@@ -343,7 +370,7 @@ export default function CalendarPage() {
     setIsFormOpen(true);
   };
 
-  const handleSaveEntry = (e: React.FormEvent) => {
+  const handleSaveEntry = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formTitle.trim()) {
       setFormError("Please enter a title for the entry.");
@@ -354,32 +381,31 @@ export default function CalendarPage() {
       return;
     }
 
+    const draft: CalendarEntry = {
+      id:
+        editingEntryId ||
+        `cal-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      title: formTitle.trim(),
+      date: formDate,
+      type: formType,
+      time: formTime.trim() || "All Day",
+      diningHall: formDiningHall,
+      description: formDescription.trim(),
+    };
+
+    let saved = draft;
+    try {
+      saved = await saveCalendarEventToDb(draft);
+    } catch {
+      // keep optimistic draft when offline
+    }
+
     if (editingEntryId) {
-      const updated = entries.map((item) =>
-        item.id === editingEntryId
-          ? {
-              ...item,
-              title: formTitle.trim(),
-              date: formDate,
-              type: formType,
-              time: formTime.trim() || "All Day",
-              diningHall: formDiningHall,
-              description: formDescription.trim(),
-            }
-          : item
+      persistEntries(
+        entries.map((item) => (item.id === editingEntryId ? saved : item))
       );
-      persistEntries(updated);
     } else {
-      const newEntry: CalendarEntry = {
-        id: `cal-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        title: formTitle.trim(),
-        date: formDate,
-        type: formType,
-        time: formTime.trim() || "All Day",
-        diningHall: formDiningHall,
-        description: formDescription.trim(),
-      };
-      persistEntries([...entries, newEntry]);
+      persistEntries([...entries, saved]);
     }
 
     const [yStr, mStr] = formDate.split("-");
@@ -394,11 +420,16 @@ export default function CalendarPage() {
     setIsFormOpen(false);
   };
 
-  const handleDeleteEntry = (id: string) => {
+  const handleDeleteEntry = async (id: string) => {
     persistEntries(entries.filter((item) => item.id !== id));
     if (editingEntryId === id) {
       setIsFormOpen(false);
       setEditingEntryId(null);
+    }
+    try {
+      await deleteCalendarEventFromDb(id);
+    } catch {
+      // ignore offline
     }
   };
 

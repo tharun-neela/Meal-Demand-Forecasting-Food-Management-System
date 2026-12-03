@@ -17,6 +17,14 @@ import {
   markCampusNotificationRead,
   mergeStudentFeedWithLocal,
 } from "@/lib/notificationApi";
+import { getApiBaseUrl } from "./menu/menuSyncHelper";
+import {
+  clearAllStudentPortalLocalData,
+  isStudentsCleared,
+  loadStoredStudents,
+} from "../mess-admin/students/studentsData";
+import { useRealtimeSync } from "@/lib/realtimeSync";
+import { syncStudentAttendanceCacheFromDb } from "@/lib/studentDataApi";
 
 interface NavItem {
   label: string;
@@ -196,6 +204,9 @@ export default function StudentLayout({
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState<number>(0);
   const [dropdownNotifications, setDropdownNotifications] = useState<NotificationItem[]>([]);
   const [allSyncedNotifications, setAllSyncedNotifications] = useState<NotificationItem[]>([]);
+  const [studentName, setStudentName] = useState<string>("Tharun Neela");
+  const [studentRegNo, setStudentRegNo] = useState<string>("12204918");
+  const [studentHostelLabel, setStudentHostelLabel] = useState<string>("BH-01 Mess");
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const pathname = usePathname();
@@ -203,31 +214,104 @@ export default function StudentLayout({
 
   const pageHeading = PAGE_TITLES[pathname] || "Dashboard";
 
-  // Dynamically sync notifications and unread count with shared storage & live backend API
+  const studentInitials = useMemo(() => {
+    const parts = studentName.trim().split(/\s+/).filter(Boolean);
+    if (parts.length === 0) return "ST";
+    return parts
+      .slice(0, 2)
+      .map((p) => p[0])
+      .join("")
+      .toUpperCase();
+  }, [studentName]);
+
+  // Verify student session & sync notifications / student directory status
   useEffect(() => {
     let active = true;
 
-    const syncNotifs = async () => {
+    const syncNotifsAndProfile = async () => {
       await Promise.resolve();
       if (!active) return;
 
       let hallId = "BH-01-M-1";
       let userId = "";
+      let userName = "";
+      let hallName = "";
+      let token: string | null = null;
       try {
         hallId = localStorage.getItem("lpu_user_hall_id") || "BH-01-M-1";
         userId = localStorage.getItem("lpu_user_id") || "";
+        userName = localStorage.getItem("lpu_user_name") || "";
+        hallName = localStorage.getItem("lpu_user_hall_name") || "";
+        token =
+          sessionStorage.getItem("lpu_mess_jwt") ||
+          localStorage.getItem("lpu_mess_jwt");
       } catch {
         // ignore storage errors
       }
 
-      const local = getStoredNotifications();
-      const apiItems = await fetchNotificationsForRole({
-        role: "Student",
-        hallId,
-        userId: userId || undefined,
-      });
+      const localStudents = loadStoredStudents();
+      const matched = userId
+        ? localStudents.find((s) => s.registrationNo.toLowerCase() === userId.toLowerCase())
+        : null;
+      if (active) {
+        setStudentName(matched?.name || userName || (localStudents.length === 0 ? "Student" : "Tharun Neela"));
+        setStudentRegNo(matched?.registrationNo || userId || "—");
+        setStudentHostelLabel(matched?.diningHall || matched?.hostel || hallName || hallId);
+      }
+
+      if (isStudentsCleared()) {
+        if (active) {
+          setAllSyncedNotifications([]);
+          setUnreadNotificationsCount(0);
+          setDropdownNotifications([]);
+        }
+        return;
+      }
+
+      const [authResult, studentResult, , apiItemsResult] = await Promise.allSettled([
+        token
+          ? fetch(`${getApiBaseUrl()}/auth/me`, {
+              headers: { Authorization: `Bearer ${token}` },
+              cache: "no-store",
+            })
+          : Promise.resolve(null),
+        fetch(`${getApiBaseUrl()}/students`, { cache: "no-store" }).then((r) =>
+          r.ok
+            ? (r.json().catch(() => ({})) as Promise<{ cleared?: boolean }>)
+            : Promise.resolve({} as { cleared?: boolean })
+        ),
+        syncStudentAttendanceCacheFromDb(userId || undefined),
+        fetchNotificationsForRole({
+          role: "Student",
+          hallId,
+          userId: userId || undefined,
+        }),
+      ]);
+
       if (!active) return;
 
+      if (authResult.status === "fulfilled" && authResult.value?.status === 401) {
+        sessionStorage.removeItem("lpu_mess_jwt");
+        localStorage.removeItem("lpu_mess_jwt");
+        localStorage.removeItem("lpu_mess_remember");
+        document.cookie = "lpu_mess_jwt=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT";
+        router.replace("/");
+        return;
+      }
+
+      if (studentResult.status === "fulfilled" && studentResult.value?.cleared) {
+        clearAllStudentPortalLocalData();
+        setStudentName("Student");
+        setStudentRegNo("—");
+        setAllSyncedNotifications([]);
+        setUnreadNotificationsCount(0);
+        setDropdownNotifications([]);
+        return;
+      }
+
+      const local = getStoredNotifications();
+      const apiItems =
+        apiItemsResult.status === "fulfilled" ? apiItemsResult.value : [];
       const merged = mergeStudentFeedWithLocal(apiItems, local);
       const count = merged.filter((n) => !n.isRead).length;
       setAllSyncedNotifications(merged);
@@ -235,20 +319,46 @@ export default function StudentLayout({
       setDropdownNotifications(merged.slice(0, 5));
     };
 
-    void syncNotifs();
+    void syncNotifsAndProfile();
+
+    const warmupTimer = setTimeout(() => {
+      for (const item of NAV_ITEMS) {
+        router.prefetch(item.href);
+      }
+    }, 600);
 
     const handleUpdate = () => {
-      void syncNotifs();
+      void syncNotifsAndProfile();
     };
 
     window.addEventListener("notificationsUpdated", handleUpdate);
+    window.addEventListener("studentsUpdated", handleUpdate);
     window.addEventListener("storage", handleUpdate);
     return () => {
       active = false;
+      clearTimeout(warmupTimer);
       window.removeEventListener("notificationsUpdated", handleUpdate);
+      window.removeEventListener("studentsUpdated", handleUpdate);
       window.removeEventListener("storage", handleUpdate);
     };
-  }, [pathname]);
+  }, [router]);
+
+  useRealtimeSync("*", (ev) => {
+    if (ev.domain === "students") {
+      window.dispatchEvent(new Event("studentsUpdated"));
+      void syncStudentAttendanceCacheFromDb();
+    } else if (ev.domain === "notifications") {
+      window.dispatchEvent(new Event("notificationsUpdated"));
+    } else if (ev.domain === "attendance") {
+      void syncStudentAttendanceCacheFromDb();
+    } else if (ev.domain === "menus") {
+      window.dispatchEvent(new Event("messMenusUpdated"));
+    } else if (ev.domain === "schedules") {
+      window.dispatchEvent(new Event("mealSchedulesUpdated"));
+    } else if (ev.domain === "diningHalls") {
+      window.dispatchEvent(new Event("diningHallsUpdated"));
+    }
+  });
 
   // Quick search filtering (searches both pages and student notifications)
   const filteredSearchItems: SearchItemResult[] = useMemo(() => {
@@ -617,11 +727,11 @@ export default function StudentLayout({
 
         {/* User Card & Logout */}
         <div className={styles.sidebarFooter}>
-          <div className={styles.userCard} title="Tharun Neela">
-            <div className={styles.userAvatar}>TN</div>
+          <div className={styles.userCard} title={studentName}>
+            <div className={styles.userAvatar}>{studentInitials}</div>
             {(!isCollapsed || isMobileDrawerOpen) && (
               <div className={styles.userInfo}>
-                <span className={styles.userName}>Tharun Neela</span>
+                <span className={styles.userName}>{studentName}</span>
               </div>
             )}
           </div>
@@ -856,9 +966,9 @@ export default function StudentLayout({
                 id="top-profile-btn"
                 aria-label="Student profile menu"
                 aria-expanded={isProfileOpen}
-                title="Profile (TN)"
+                title={`Profile (${studentInitials})`}
               >
-                <div className={styles.profileAvatar}>TN</div>
+                <div className={styles.profileAvatar}>{studentInitials}</div>
               </button>
 
               {isProfileOpen && (
@@ -870,8 +980,8 @@ export default function StudentLayout({
                   />
                   <div className={styles.profileDropdown}>
                     <div className={styles.profileDropdownHeader}>
-                      <span className={styles.dropdownUserName}>Tharun Neela</span>
-                      <span className={styles.dropdownUserReg}>12204918 • Hostel BH-4</span>
+                      <span className={styles.dropdownUserName}>{studentName}</span>
+                      <span className={styles.dropdownUserReg}>{studentRegNo} • {studentHostelLabel}</span>
                     </div>
 
                     <div className={styles.profileDropdownLinks}>

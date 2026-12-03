@@ -3,6 +3,7 @@
 import { useState, useMemo, useEffect, useRef } from "react";
 import styles from "./feedback.module.css";
 import { getMenuForDate, CalculatedDateInfo } from "../menu/menuData";
+import { submitFeedbackToDb } from "../../mess-admin/feedback/feedbackData";
 
 type MealType = "breakfast" | "lunch" | "snacks" | "dinner";
 
@@ -245,13 +246,30 @@ export default function FeedbackPage() {
     const mealData = dayMenu.meals[selectedMeal];
     const mealName = mealData ? mealData.name : "Meal";
 
+    const activeStudentId =
+      typeof window !== "undefined"
+        ? localStorage.getItem("lpu_user_id") || "12204918"
+        : "12204918";
+    const activeStudentName =
+      typeof window !== "undefined"
+        ? localStorage.getItem("lpu_user_name") || "Tharun Naidu"
+        : "Tharun Naidu";
+    const activeHallId =
+      typeof window !== "undefined"
+        ? localStorage.getItem("lpu_user_hall_id") || "bh-01"
+        : "bh-01";
+    const activeHallName =
+      typeof window !== "undefined"
+        ? localStorage.getItem("lpu_user_hall_name") || "BH-01 Mess"
+        : "BH-01 Mess";
+
     const newRecord = {
       id: `fb-${Date.now()}`,
-      studentId: "12104523",
-      studentName: "Aarav Sharma",
-      studentHostel: "BH-01, Room 314",
-      hallId: "bh-01",
-      hallName: "BH-01 Mess",
+      studentId: activeStudentId,
+      studentName: activeStudentName,
+      studentHostel: activeHallId.toUpperCase(),
+      hallId: activeHallId,
+      hallName: activeHallName,
       mealType: selectedMeal,
       mealName,
       dateKey: todayDayInfo.dateKey,
@@ -268,7 +286,8 @@ export default function FeedbackPage() {
         dataUrl: p.dataUrl,
       })),
       submittedAt: `Today, ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
-      status: "pending",
+      status: "pending" as const,
+      isFlagged: overallRating <= 2,
     };
 
     try {
@@ -278,6 +297,8 @@ export default function FeedbackPage() {
     } catch {
       // ignore
     }
+
+    void submitFeedbackToDb(newRecord).catch(() => {});
 
     setLastSubmittedMealName(mealName);
     setSubmittedPhotoCount(uploadedPhotos.length);

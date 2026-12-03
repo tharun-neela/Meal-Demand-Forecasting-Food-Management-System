@@ -155,6 +155,7 @@
     opacity: 0;
     transform: translateY(-4px) scale(0.97);
   }
+
   to {
     opacity: 1;
     transform: translateY(0) scale(1);
@@ -381,13 +382,15 @@
 .modalCard {
   background: #ffffff;
   border-radius: 20px;
-  max-width: 460px;
+  max-width: 580px;
   width: 100%;
-  padding: 1.75rem;
+  max-height: 90vh;
+  overflow-y: auto;
+  padding: 1.5rem 1.65rem;
   box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.08);
   display: flex;
   flex-direction: column;
-  gap: 1.25rem;
+  gap: 1.15rem;
   animation: modalPopIn 0.18s ease-out;
   box-sizing: border-box;
 }
@@ -397,6 +400,7 @@
     opacity: 0;
     transform: scale(0.96);
   }
+
   to {
     opacity: 1;
     transform: scale(1);
@@ -787,3 +791,142 @@
   box-shadow: 0 4px 12px rgba(243, 111, 33, 0.35);
 }
 
+/* ============================================================
+   MULTI-MANAGER ASSIGNMENT SECTION (IN MODALS & CARDS)
+   ============================================================ */
+
+.managersHeaderRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.btnAddManager {
+  border: 1px solid #fed7aa;
+  background-color: #fff7ed;
+  color: #c2410c;
+  border-radius: 8px;
+  padding: 0.3rem 0.65rem;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  font-family: inherit;
+  transition: all 0.15s ease;
+}
+
+.btnAddManager:hover {
+  background-color: #ffedd5;
+  border-color: #fdba74;
+}
+
+.managersStack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.managerRowCard {
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 0.75rem 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.managerRowTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.managerRowBadge {
+  font-size: 0.72rem;
+  font-weight: 750;
+  color: #475569;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.btnRemoveManager {
+  border: none;
+  background: transparent;
+  color: #dc2626;
+  font-size: 0.75rem;
+  font-weight: 650;
+  cursor: pointer;
+  padding: 0.15rem 0.4rem;
+  border-radius: 6px;
+  font-family: inherit;
+}
+
+.btnRemoveManager:hover {
+  background-color: #fee2e2;
+}
+
+.managerInputsGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.55rem 0.65rem;
+}
+
+@media (max-width: 520px) {
+  .managerInputsGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.managerField {
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+}
+
+.managerFieldLabel {
+  font-size: 0.73rem;
+  font-weight: 600;
+  color: #475569;
+}
+
+.managerInput {
+  width: 100%;
+  height: 36px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background-color: #ffffff;
+  padding: 0 0.65rem;
+  font-size: 0.83rem;
+  color: #0f172a;
+  font-family: inherit;
+  box-sizing: border-box;
+  outline: none;
+}
+
+.managerInput:focus {
+  border-color: #f36f21;
+  box-shadow: 0 0 0 2px rgba(243, 111, 33, 0.14);
+}
+
+.managersCardRow {
+  margin-top: 0.2rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.managerChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  background-color: #f5f3ff;
+  border: 1px solid #ddd6fe;
+  color: #5b21b6;
+  border-radius: 9999px;
+  padding: 0.14rem 0.52rem;
+  font-size: 0.71rem;
+  font-weight: 650;
+}

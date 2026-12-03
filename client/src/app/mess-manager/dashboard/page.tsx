@@ -55,9 +55,7 @@ function detectDefaultMealId(minutesSinceMidnight: number): MealService["id"] {
 
 export default function MessManagerDashboardPage() {
   const [managerName, setManagerName] = useState("Mr. Ramesh Verma");
-  const [managerId, setManagerId] = useState("MM-101");
   const [hallId, setHallId] = useState("BH-01-M-1");
-  const [hallName, setHallName] = useState("BH-01 Dining Hall 1");
 
   // Live clock & selected day/meal state
   const [currentDate, setCurrentDate] = useState<Date | null>(null);
@@ -144,43 +142,39 @@ export default function MessManagerDashboardPage() {
   }, []);
 
   useEffect(() => {
+    let active = true;
     let resolvedHall = "BH-01-M-1";
     let resolvedId = "MM-101";
-    try {
-      const storedName = localStorage.getItem("lpu_user_name");
-      const storedId = localStorage.getItem("lpu_user_id");
-      const storedHall = localStorage.getItem("lpu_user_hall_id");
-      if (storedName) setManagerName(storedName);
-      if (storedId) {
-        setManagerId(storedId);
-        resolvedId = storedId;
+
+    const init = async () => {
+      await Promise.resolve();
+      if (!active) return;
+
+      try {
+        const storedName = localStorage.getItem("lpu_user_name");
+        const storedId = localStorage.getItem("lpu_user_id");
+        const storedHall = localStorage.getItem("lpu_user_hall_id");
+        if (storedName) setManagerName(storedName);
+        if (storedId) resolvedId = storedId;
+        if (storedHall) {
+          setHallId(storedHall);
+          resolvedHall = storedHall;
+        }
+      } catch {
+        // ignore
       }
-      if (storedHall) {
-        setHallId(storedHall);
-        resolvedHall = storedHall;
-        if (storedHall.includes("BH-01")) setHallName("BH-01 Dining Hall 1");
-        else if (storedHall.includes("BH-02")) setHallName("BH-02 Dining Hall 1");
-        else if (storedHall.includes("BH-03")) setHallName("BH-03 Dining Hall 1");
-        else if (storedHall.includes("BH-04")) setHallName("BH-04 Dining Hall 1");
-        else if (storedHall.includes("BH-10")) setHallName("BH-10 Dining Hall 1");
-        else setHallName(storedHall);
+
+      const now = new Date();
+      setCurrentDate(now);
+      setSelectedDateKey(formatDateKey(now));
+      if (!hasSetInitialMealTab) {
+        setActiveMealTab(detectDefaultMealId(now.getHours() * 60 + now.getMinutes()));
+        setHasSetInitialMealTab(true);
       }
-    } catch {
-      // ignore
-    }
 
-    const now = new Date();
-    setCurrentDate(now);
-    setSelectedDateKey(formatDateKey(now));
-    if (!hasSetInitialMealTab) {
-      setActiveMealTab(detectDefaultMealId(now.getHours() * 60 + now.getMinutes()));
-      setHasSetInitialMealTab(true);
-    }
+      syncOperationalData(resolvedHall);
 
-    syncOperationalData(resolvedHall);
-
-    // Fetch Menu Update announcements
-    const fetchNotices = async () => {
+      // Fetch Menu Update announcements
       try {
         const res = await fetch(
           `http://localhost:5000/api/notifications?role=Mess Manager&hallId=${encodeURIComponent(
@@ -188,7 +182,7 @@ export default function MessManagerDashboardPage() {
           )}&userId=${encodeURIComponent(resolvedId)}`
         );
         const json = await res.json();
-        if (json.success && Array.isArray(json.data)) {
+        if (active && json.success && Array.isArray(json.data)) {
           const relevant = json.data
             .filter(
               (n: MenuNotice) =>
@@ -201,6 +195,7 @@ export default function MessManagerDashboardPage() {
       } catch {
         // Fallback notices if backend offline
       }
+      if (!active) return;
       setMenuNotices([
         {
           notificationId: "ntf-menu-1",
@@ -220,7 +215,7 @@ export default function MessManagerDashboardPage() {
         },
       ]);
     };
-    void fetchNotices();
+    void init();
 
     const clockTimer = setInterval(() => {
       setCurrentDate(new Date());
@@ -237,6 +232,7 @@ export default function MessManagerDashboardPage() {
     window.addEventListener("storage", handleOpsSync);
 
     return () => {
+      active = false;
       clearInterval(clockTimer);
       window.removeEventListener("messMenuUpdated", handleMenuSync);
       window.removeEventListener("kitchenStaffUpdated", handleOpsSync);
@@ -260,6 +256,7 @@ export default function MessManagerDashboardPage() {
 
   // Current selected day's effective updated menu
   const selectedDayInfo = useMemo(() => {
+    void menuVersion;
     if (!currentDate) return null;
     const todayNormalized = new Date(
       currentDate.getFullYear(),
@@ -394,18 +391,18 @@ export default function MessManagerDashboardPage() {
               </span>
             )}
 
-            <span
-              className={
-                overallStatus.status === "ongoing"
-                  ? styles.statusBadgeOngoing
-                  : overallStatus.status === "upcoming"
-                  ? styles.statusBadgeUpcoming
-                  : styles.statusBadgeClosed
-              }
-            >
-              {overallStatus.status === "ongoing" && <span className={styles.pulseDot} />}
-              {overallStatus.label}
-            </span>
+            {overallStatus.status !== "closed" && (
+              <span
+                className={
+                  overallStatus.status === "ongoing"
+                    ? styles.statusBadgeOngoing
+                    : styles.statusBadgeUpcoming
+                }
+              >
+                {overallStatus.status === "ongoing" && <span className={styles.pulseDot} />}
+                {overallStatus.label}
+              </span>
+            )}
           </div>
         </div>
 
@@ -440,7 +437,7 @@ export default function MessManagerDashboardPage() {
                   <path d="M16 3.13a4 4 0 0 1 0 7.75" />
                 </svg>
               </div>
-              <span className={styles.kpiSubText}>{hallId}</span>
+              <span className={styles.kpiSubText}>Team</span>
             </div>
             <div>
               <div className={styles.kpiValue}>
@@ -495,7 +492,7 @@ export default function MessManagerDashboardPage() {
             <section className={styles.dayStripCard} aria-label="Upcoming Mess Days">
               <div className={styles.dayStripHeader}>
                 <h2 className={styles.dayStripTitle}>
-                  Current &amp; Upcoming 7-Day Mess Menu Schedule ({hallName})
+                  Current &amp; Upcoming 7-Day Mess Menu Schedule
                 </h2>
                 {selectedDayInfo && !selectedDayInfo.isToday && currentDate && (
                   <button
@@ -572,22 +569,22 @@ export default function MessManagerDashboardPage() {
                   </div>
 
                   <div className={styles.menuActionCluster}>
-                    {selectedDayInfo.isToday && activeMealStatus && (
-                      <span
-                        className={
-                          activeMealStatus.status === "ongoing"
-                            ? styles.statusBadgeOngoing
-                            : activeMealStatus.status === "upcoming"
-                            ? styles.statusBadgeUpcoming
-                            : styles.statusBadgeClosed
-                        }
-                      >
-                        {activeMealStatus.status === "ongoing" && (
-                          <span className={styles.pulseDot} />
-                        )}
-                        {activeMealStatus.label}
-                      </span>
-                    )}
+                    {selectedDayInfo.isToday &&
+                      activeMealStatus &&
+                      activeMealStatus.status !== "closed" && (
+                        <span
+                          className={
+                            activeMealStatus.status === "ongoing"
+                              ? styles.statusBadgeOngoing
+                              : styles.statusBadgeUpcoming
+                          }
+                        >
+                          {activeMealStatus.status === "ongoing" && (
+                            <span className={styles.pulseDot} />
+                          )}
+                          {activeMealStatus.label}
+                        </span>
+                      )}
 
                     <button
                       type="button"

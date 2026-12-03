@@ -1,12 +1,19 @@
 "use client";
 
+import { submitDishSuggestionToDb, syncStudentAttendanceCacheFromDb } from "@/lib/studentDataApi";
+
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import Link from "next/link";
 import styles from "./dashboard.module.css";
 import { getEffectiveMenuForDate, parseMealTimingRange } from "../menu/menuData";
-import { fetchAndSyncMenusFromServer } from "../menu/menuSyncHelper";
+import { fetchAndSyncMenusFromServer, getApiBaseUrl } from "../menu/menuSyncHelper";
 import PerformanceProfiler from "@/components/PerformanceProfiler";
 import StudentMealPollCard from "./StudentMealPollCard";
+import {
+  clearAllStudentPortalLocalData,
+  isStudentsCleared,
+  loadStoredStudents,
+} from "../../mess-admin/students/studentsData";
 
 // Helper for calculating exact SVG donut arc paths
 function polarToCartesian(cx: number, cy: number, radius: number, angleInDegrees: number) {
@@ -169,7 +176,6 @@ const DEFAULT_RECENT_HISTORY: HistoryItem[] = [
 ];
 
 const STORAGE_KEY = "student_meal_attendance_records";
-const STUDENT_FIRST_NAME = "Tharun";
 
 function getShortCategoryLabel(category: string): string {
   const lower = category.toLowerCase();
@@ -218,6 +224,8 @@ export default function StudentDashboardPage() {
   const [currentDate, setCurrentDate] = useState<Date | null>(null);
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
   const [menuVersion, setMenuVersion] = useState<number>(0);
+  const [isPortalCleared, setIsPortalCleared] = useState<boolean>(false);
+  const [studentFirstName, setStudentFirstName] = useState<string>("Tharun");
 
   // Year Selection: 2026 (Current Year) and 2025 (Past Year)
   const [selectedYear, setSelectedYear] = useState<number>(2026);
@@ -235,19 +243,33 @@ export default function StudentDashboardPage() {
     e.preventDefault();
     if (!suggestDishName.trim()) return;
 
+    const newEntry = {
+      id: `sug-${Date.now()}`,
+      mealType: suggestMealType || "General",
+      mess: suggestMess || "Central Mess",
+      dishName: suggestDishName.trim(),
+      reason: suggestReason.trim(),
+      timestamp: new Date().toISOString(),
+    };
+
     try {
       const existing = JSON.parse(localStorage.getItem("student_dish_suggestions") || "[]");
-      const newEntry = {
-        id: Date.now().toString(),
-        mealType: suggestMealType || "General",
-        mess: suggestMess || "Central Mess",
-        dishName: suggestDishName.trim(),
-        reason: suggestReason.trim(),
-        timestamp: new Date().toISOString(),
-      };
       localStorage.setItem("student_dish_suggestions", JSON.stringify([newEntry, ...existing]));
     } catch {
       // ignore storage error
+    }
+
+    if (typeof window !== "undefined") {
+      const uid = localStorage.getItem("lpu_user_id") || "12204918";
+      const uname = localStorage.getItem("lpu_user_name") || "Student";
+      void submitDishSuggestionToDb({
+        studentId: uid,
+        studentName: uname,
+        mealType: newEntry.mealType,
+        mess: newEntry.mess,
+        dishName: newEntry.dishName,
+        reason: newEntry.reason,
+      }).catch(() => {});
     }
 
     setSuggestSubmitted(true);
@@ -327,8 +349,52 @@ export default function StudentDashboardPage() {
     };
   }, []);
 
-  // Sync real attendance records from shared storage
-  const syncAttendanceRecords = useCallback(() => {
+  // Sync real attendance records from shared storage and check student portal cleared state
+  const syncAttendanceRecords = useCallback(async () => {
+    await Promise.resolve();
+
+    let firstName = "Tharun";
+    try {
+      const uid = localStorage.getItem("lpu_user_id") || "";
+      const storedName = localStorage.getItem("lpu_user_name") || "";
+      const localList = loadStoredStudents();
+      const matched = uid
+        ? localList.find((s) => s.registrationNo.toLowerCase() === uid.toLowerCase())
+        : null;
+      const fullName = matched?.name || storedName;
+      if (fullName) {
+        firstName = fullName.trim().split(/\s+/)[0] || "Student";
+      } else if (localList.length === 0) {
+        firstName = "Student";
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    if (isStudentsCleared()) {
+      setIsPortalCleared(true);
+      setStudentFirstName("Student");
+      setRecords([]);
+      return;
+    }
+
+    try {
+      const res = await fetch(`${getApiBaseUrl()}/students`, { cache: "no-store" });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json?.cleared) {
+        clearAllStudentPortalLocalData();
+        setIsPortalCleared(true);
+        setStudentFirstName("Student");
+        setRecords([]);
+        return;
+      }
+    } catch {
+      // ignore offline error
+    }
+
+    setIsPortalCleared(false);
+    setStudentFirstName(firstName);
+
     try {
       const stored = localStorage.getItem(STORAGE_KEY);
       if (stored) {
@@ -345,31 +411,41 @@ export default function StudentDashboardPage() {
   }, []);
 
   useEffect(() => {
-    // Sync the real clock immediately on client mount
-    setCurrentDate(new Date());
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      setCurrentDate(new Date());
+      void syncAttendanceRecords();
+    });
 
     // Keep local clock in sync every minute
     const timer = setInterval(() => {
       setCurrentDate(new Date());
     }, 60000);
 
-    syncAttendanceRecords();
     void fetchAndSyncMenusFromServer();
 
     const handleMenuUpdate = () => {
       setMenuVersion((v) => v + 1);
     };
+    const handleStudentOrAttendanceUpdate = () => {
+      void syncAttendanceRecords();
+    };
 
-    window.addEventListener("mealAttendanceUpdated", syncAttendanceRecords);
+    void syncStudentAttendanceCacheFromDb();
+    window.addEventListener("mealAttendanceUpdated", handleStudentOrAttendanceUpdate);
+    window.addEventListener("studentsUpdated", handleStudentOrAttendanceUpdate);
     window.addEventListener("messMenuUpdated", handleMenuUpdate);
-    window.addEventListener("storage", syncAttendanceRecords);
+    window.addEventListener("storage", handleStudentOrAttendanceUpdate);
     window.addEventListener("storage", handleMenuUpdate);
 
     return () => {
+      cancelled = true;
       clearInterval(timer);
-      window.removeEventListener("mealAttendanceUpdated", syncAttendanceRecords);
+      window.removeEventListener("mealAttendanceUpdated", handleStudentOrAttendanceUpdate);
+      window.removeEventListener("studentsUpdated", handleStudentOrAttendanceUpdate);
       window.removeEventListener("messMenuUpdated", handleMenuUpdate);
-      window.removeEventListener("storage", syncAttendanceRecords);
+      window.removeEventListener("storage", handleStudentOrAttendanceUpdate);
       window.removeEventListener("storage", handleMenuUpdate);
     };
   }, [syncAttendanceRecords]);
@@ -439,7 +515,7 @@ export default function StudentDashboardPage() {
 
   // Real-time calculation of today's current meal type, open status, and dishes
   const currentMealInfo = useMemo(() => {
-    if (!currentDate) return null;
+    if (!currentDate || menuVersion < 0) return null;
 
     const hour = currentDate.getHours();
     const minutes = currentDate.getMinutes();
@@ -510,8 +586,10 @@ export default function StudentDashboardPage() {
     return greetingData.fullQuestion;
   }, [showFeedbackBtn, currentMealInfo, greetingData.fullQuestion]);
 
-  // Recent meal history list (prioritizing live verified scans, backed by reference history)
+  // Recent meal history list (prioritizing live verified scans, cleared if all students deleted)
   const recentHistoryList = useMemo<HistoryItem[]>(() => {
+    if (isPortalCleared) return [];
+
     const liveItems: HistoryItem[] = records
       .filter((r) => r.verified !== false)
       .map((r) => {
@@ -536,7 +614,7 @@ export default function StudentDashboardPage() {
       });
 
     return [...liveItems, ...DEFAULT_RECENT_HISTORY].slice(0, 5);
-  }, [records, currentDate]);
+  }, [records, currentDate, isPortalCleared]);
 
   // Compute full calendar from Jan 1 to Dec 31 for selectedYear
   const { weeks, monthMarkers } = useMemo(() => {
@@ -601,7 +679,7 @@ export default function StudentDashboardPage() {
             });
             count = Math.min(uniqueMeals.size, 4);
             meals = Array.from(uniqueMeals);
-          } else if (isToday) {
+          } else if (isToday || isPortalCleared) {
             count = 0;
             meals = [];
           } else {
@@ -650,7 +728,7 @@ export default function StudentDashboardPage() {
     }
 
     return { weeks: weeksList, monthMarkers: markers };
-  }, [selectedYear, currentDate, records]);
+  }, [selectedYear, currentDate, records, isPortalCleared]);
 
   // Handle cell hover to display tooltip
   const handleCellHover = (day: HeatmapDay, e: React.MouseEvent<HTMLDivElement>) => {
@@ -687,7 +765,7 @@ export default function StudentDashboardPage() {
         >
         <h1 className={styles.greetingHeadline}>
           <span className={styles.greetingSalutation}>{greetingData.timeSalutation}, </span>
-          <span className={styles.greetingStudentName}>{STUDENT_FIRST_NAME}</span>
+          <span className={styles.greetingStudentName}>{studentFirstName}</span>
           <span className={styles.greetingPunctuation}>! </span>
           <span className={styles.greetingQuestion}>{greetingHeadlineQuestion}</span>
         </h1>
