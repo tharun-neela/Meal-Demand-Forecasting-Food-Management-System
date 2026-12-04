@@ -38,7 +38,6 @@ import {
   postAttendanceScan,
   postGenerateForecast,
   postKitchenEntry,
-  postRetrainModel,
   postStudentPoll,
 } from '../controllers/forecast.controller';
 import { listDiningHalls, syncDiningHalls } from '../services/diningHallStore';
@@ -77,6 +76,7 @@ import {
 } from '../services/feedbackStore';
 import {
   deleteWasteLog,
+  getAdminWasteOverview,
   getWasteAiBoard,
   listWasteLogs,
   saveWasteAiBoard,
@@ -421,7 +421,7 @@ router.put('/schedules/sync', syncSchedules);
 router.put('/schedules/:hallId', saveHallSchedule);
 router.post('/schedules/reset', resetSchedules);
 
-// 6-Stage ML Demand Forecasting & Food-Waste Orchestration Routes
+// Demand Forecasting, Polls & Wastage Orchestration Routes
 router.get('/ml/health', getMlHealth);
 router.post('/polls', postStudentPoll);
 router.get('/polls/summary', getPollSummary);
@@ -440,7 +440,6 @@ router.get('/attendance', async (req, res) => {
 });
 router.post('/kitchen/entry', postKitchenEntry);
 router.post('/forecasts/generate', postGenerateForecast);
-router.post('/forecasts/retrain', postRetrainModel);
 router.get('/forecasts/mape-report', getEvaluationAnalytics);
 router.get('/waste/analysis', getEvaluationAnalytics);
 
@@ -510,6 +509,18 @@ router.patch('/feedbacks/:id', async (req, res) => {
 });
 
 // Food Waste Logs & AI Board Routes
+router.get('/waste/admin-overview', async (_req, res) => {
+  try {
+    const data = await getAdminWasteOverview();
+    res.json({ success: true, data });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: error instanceof Error ? error.message : 'Failed to load admin waste overview',
+    });
+  }
+});
+
 router.get('/waste', async (req, res) => {
   try {
     const data = await listWasteLogs(req.query.hallId ? String(req.query.hallId) : undefined);

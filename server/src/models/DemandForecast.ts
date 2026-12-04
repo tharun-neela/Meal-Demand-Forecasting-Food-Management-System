@@ -1,12 +1,16 @@
 import mongoose, { Document, Schema } from 'mongoose';
 
+export type DayType = 'REGULAR' | 'WEEKEND' | 'EXAM' | 'EVENT' | 'HOLIDAY';
+export type WeatherType = 'CLEAR' | 'RAINY' | 'HOT' | 'COLD';
+export type MealTypeUpper = 'BREAKFAST' | 'LUNCH' | 'SNACKS' | 'DINNER';
+
 export interface IDishPrepPlan {
   dishId: string;
   dishName: string;
   foodQuantityPerHeadKg: number;
   safetyBufferRatio: number;
   predictedFoodKg: number;
-  tasteSignal?: 'LIKED' | 'NEUTRAL' | 'DISLIKED';
+  tasteSignal?: string;
   avgPlateWastePct?: number;
 }
 
@@ -35,7 +39,7 @@ export interface IDemandForecast extends Document {
   forecastError?: number;
   mapeErrorPct?: number;
   excessOrShortageStatus?: 'EXCESS' | 'SHORTAGE' | 'BALANCED';
-  modelSource?: 'PYTHON_ML' | 'FALLBACK_LOCAL';
+  modelSource?: 'LLM_BOT' | 'PYTHON_ML' | 'FALLBACK_LOCAL';
   dishNames?: string[];
   explanations?: Record<string, number>;
   createdAt: Date;
@@ -78,7 +82,7 @@ const DemandForecastSchema = new Schema<IDemandForecast>(
     forecastError: { type: Number },
     mapeErrorPct: { type: Number },
     excessOrShortageStatus: { type: String, enum: ['EXCESS', 'SHORTAGE', 'BALANCED'] },
-    modelSource: { type: String, enum: ['PYTHON_ML', 'FALLBACK_LOCAL'], default: 'PYTHON_ML' },
+    modelSource: { type: String, enum: ['LLM_BOT', 'PYTHON_ML', 'FALLBACK_LOCAL'], default: 'LLM_BOT' },
     dishNames: [{ type: String }],
     explanations: { type: Schema.Types.Mixed },
   },

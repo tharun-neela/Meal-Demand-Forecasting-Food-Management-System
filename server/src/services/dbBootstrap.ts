@@ -9,9 +9,6 @@ import { MealSchedule } from '../models/MealSchedule';
 import { CalendarEvent } from '../models/CalendarEvent';
 import { WasteLog } from '../models/WasteLog';
 import { Feedback } from '../models/Feedback';
-import { DemandForecast } from '../models/DemandForecast';
-import { KitchenPrepLog } from '../models/KitchenPrepLog';
-import { StudentPoll } from '../models/StudentPoll';
 import { INITIAL_DINING_HALLS } from './diningHallStore';
 import { hydrateStaffCacheFromMongo } from './staffStore';
 import { hydrateStudentCacheFromMongo } from './studentStore';
@@ -19,7 +16,6 @@ import { INITIAL_NOTIFICATIONS } from './notificationStore';
 import { INITIAL_CALENDAR_EVENTS } from './calendarStore';
 import { INITIAL_MESS_MENUS } from '../data/menuSeedData';
 import { INITIAL_MEAL_SCHEDULES } from './scheduleStore';
-import { generateMlDataset } from '../data/mlDatasetGenerator';
 
 let bootstrapPromise: Promise<void> | null = null;
 
@@ -100,9 +96,8 @@ export async function bootstrapDatabase(): Promise<void> {
         );
       }
 
-      // 7. Initial Waste Logs, Feedbacks & 28-Day ML Food Demand Dataset
+      // 7. Initial Waste Logs & Sample Feedbacks (no synthetic datasets)
       if (!marker) {
-        const mlDataset = generateMlDataset();
         const todayStr = new Date().toISOString().split('T')[0];
 
         if ((await WasteLog.countDocuments()) === 0) {
@@ -158,24 +153,30 @@ export async function bootstrapDatabase(): Promise<void> {
         }
 
         if ((await Feedback.countDocuments()) === 0) {
-          await Feedback.insertMany(
-            mlDataset.feedbacks.map((f) => ({
-              ...f,
-              dishRatings: new Map(Object.entries(f.dishRatings || {})),
-            }))
-          );
-        }
-
-        if ((await DemandForecast.countDocuments()) === 0) {
-          await DemandForecast.insertMany(mlDataset.forecasts);
-        }
-
-        if ((await KitchenPrepLog.countDocuments()) === 0) {
-          await KitchenPrepLog.insertMany(mlDataset.kitchenPrepLogs);
-        }
-
-        if ((await StudentPoll.countDocuments()) === 0) {
-          await StudentPoll.insertMany(mlDataset.samplePolls);
+          await Feedback.create({
+            feedbackId: 'fb-init-1',
+            studentId: '12204918',
+            studentName: 'Tharun Neela',
+            studentHostel: 'BH-01 Room 402',
+            hallId: 'BH-01-M-1',
+            hallName: 'BH-01 Mess',
+            mealType: 'lunch',
+            mealName: 'Lunch Service',
+            dateKey: todayStr,
+            dayOfWeek: 'Friday',
+            overallRating: 4,
+            dishRatings: new Map([
+              ['Dal Makhani', 5],
+              ['Jeera Rice', 4],
+              ['Roti', 4],
+            ]),
+            selectedTags: ['Good Portions'],
+            comments: 'Good meal preparation today.',
+            photos: [],
+            submittedAt: `${todayStr} 13:30`,
+            status: 'reviewed',
+            isFlagged: false,
+          });
         }
 
         await AppState.findOneAndUpdate(

@@ -17,7 +17,6 @@ import { MessMenu } from '../models/MessMenu';
 import { MealSchedule } from '../models/MealSchedule';
 import { INITIAL_MESS_MENUS } from '../data/menuSeedData';
 import { INITIAL_MEAL_SCHEDULES } from '../services/scheduleStore';
-import { generateMlDataset } from '../data/mlDatasetGenerator';
 
 const seedDatabase = async () => {
   const uri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/lpu_mess_db';
@@ -354,7 +353,6 @@ const seedDatabase = async () => {
   ]);
 
   console.log('[Seed] Inserting Student Feedbacks for Boys Hostels...');
-  const mlDataset = generateMlDataset();
   await Feedback.insertMany([
     {
       feedbackId: 'fb-101',
@@ -382,19 +380,9 @@ const seedDatabase = async () => {
       repliedAt: 'Today, 2:15 PM',
       isFlagged: false,
     },
-    ...mlDataset.feedbacks,
   ]);
 
-  console.log(`[Seed] Inserting ${mlDataset.forecasts.length} ML DemandForecast historical records (28 days)...`);
-  await DemandForecast.insertMany(mlDataset.forecasts);
-
-  console.log(`[Seed] Inserting ${mlDataset.kitchenPrepLogs.length} KitchenPrepLog per-dish records...`);
-  await KitchenPrepLog.insertMany(mlDataset.kitchenPrepLogs);
-
-  console.log(`[Seed] Inserting ${mlDataset.samplePolls.length} StudentPoll records...`);
-  await StudentPoll.insertMany(mlDataset.samplePolls);
-
-  console.log('✅ [Seed] Database successfully seeded with 10 BH Dining Halls, Mess Managers, Notifications, and 28-day ML Forecasting History!');
+  console.log('✅ [Seed] Database successfully seeded.');
   await mongoose.connection.close();
   console.log('[Seed] Connection closed.');
 };

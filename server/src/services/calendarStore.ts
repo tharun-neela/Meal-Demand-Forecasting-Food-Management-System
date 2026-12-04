@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import { CalendarEvent, CalendarEventType } from '../models/CalendarEvent';
-import { DayType } from '../data/mlDatasetGenerator';
+import { DayType } from '../models/DemandForecast';
 import { ensureMongoConnected } from '../config/requireMongo';
 
 export interface CalendarEventDTO {
@@ -108,10 +108,10 @@ export async function deleteCalendarEvent(eventId: string): Promise<void> {
 /**
  * Resolves ML DayType automatically from MongoDB CalendarEvent collection for any target date & hall.
  */
-export async function resolveDayTypeForMl(
+export async function resolveCalendarContextForMl(
   dateKey: string,
   hallLabel?: string
-): Promise<DayType> {
+): Promise<{ dayType: DayType; eventTitles: string[] }> {
   await ensureMongoConnected('resolve calendar ML dayType');
   const events = (await CalendarEvent.find({ date: dateKey }).lean()).map(toDto);
 
@@ -128,14 +128,25 @@ export async function resolveDayTypeForMl(
     return false;
   });
 
-  if (relevant.some((e) => e.type === 'holiday')) return 'HOLIDAY';
-  if (relevant.some((e) => e.type === 'exam')) return 'EXAM';
-  if (relevant.some((e) => e.type === 'festival' || e.type === 'event')) return 'EVENT';
-
-  const parsedDate = new Date(`${dateKey}T12:00:00Z`);
-  if (!Number.isNaN(parsedDate.getTime())) {
-    const dow = parsedDate.getUTCDay();
-    if (dow === 0 || dow === 6) return 'WEEKEND';
+  const eventTitles = relevant.map((e) => `${e.title} (${e.type})`);
+  let dayType: DayType = 'REGULAR';
+  if (relevant.some((e) => e.type === 'holiday')) dayType = 'HOLIDAY';
+  else if (relevant.some((e) => e.type === 'exam')) dayType = 'EXAM';
+  else if (relevant.some((e) => e.type === 'festival' || e.type === 'event')) dayType = 'EVENT';
+  else {
+    const parsedDate = new Date(`${dateKey}T12:00:00Z`);
+    if (!Number.isNaN(parsedDate.getTime())) {
+      const dow = parsedDate.getUTCDay();
+      if (dow === 0 || dow === 6) dayType = 'WEEKEND';
+    }
   }
-  return 'REGULAR';
+  return { dayType, eventTitles };
+}
+
+export async function resolveDayTypeForMl(
+  dateKey: string,
+  hallLabel?: string
+): Promise<DayType> {
+  const ctx = await resolveCalendarContextForMl(dateKey, hallLabel);
+  return ctx.dayType;
 }

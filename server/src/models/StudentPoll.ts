@@ -5,7 +5,7 @@ export interface IStudentPoll extends Document {
   hallId: string;
   targetDate: string; // YYYY-MM-DD
   mealType: 'BREAKFAST' | 'LUNCH' | 'SNACKS' | 'DINNER';
-  choice: 'YES' | 'NO';
+  choice: 'YES' | 'NOT_SURE' | 'NO';
   createdAt: Date;
   updatedAt: Date;
 }
@@ -20,7 +20,7 @@ const StudentPollSchema = new Schema<IStudentPoll>(
       enum: ['BREAKFAST', 'LUNCH', 'SNACKS', 'DINNER'],
       required: true,
     },
-    choice: { type: String, enum: ['YES', 'NO'], required: true },
+    choice: { type: String, enum: ['YES', 'NOT_SURE', 'NO'], required: true },
   },
   { timestamps: true }
 );

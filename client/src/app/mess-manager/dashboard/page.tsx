@@ -17,6 +17,7 @@ import {
   CalculatedDateInfo,
 } from "../../student/menu/menuData";
 import { getStoredStaff } from "../staff/staffData";
+import { getApiBaseUrl } from "../../student/menu/menuSyncHelper";
 import { getStoredWaste, getStoredAiBoardSummary } from "../waste/wasteData";
 import {
   FEEDBACK_STORAGE_KEY,
@@ -177,7 +178,7 @@ export default function MessManagerDashboardPage() {
       // Fetch Menu Update announcements
       try {
         const res = await fetch(
-          `http://localhost:5000/api/notifications?role=Mess Manager&hallId=${encodeURIComponent(
+          `${getApiBaseUrl()}/notifications?role=Mess Manager&hallId=${encodeURIComponent(
             resolvedHall
           )}&userId=${encodeURIComponent(resolvedId)}`
         );

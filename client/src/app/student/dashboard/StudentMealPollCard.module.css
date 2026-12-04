@@ -145,8 +145,8 @@
 
 .pollActionsRow {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0.5rem;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.4rem;
 }
 
 .voteBtn {
@@ -189,6 +189,12 @@
   background-color: #fef2f2;
   border-color: #ef4444;
   color: #b91c1c;
+}
+
+.voteBtnUnsureActive {
+  background-color: #fffbeb;
+  border-color: #f59e0b;
+  color: #b45309;
 }
 
 .pollCountFooter {

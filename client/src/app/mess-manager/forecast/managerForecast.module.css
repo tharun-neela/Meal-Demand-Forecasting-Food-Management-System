@@ -1,6 +1,6 @@
 .forecastContainer {
   width: 100%;
-  max-width: 1440px;
+  max-width: 1320px;
   margin: 0 auto;
   padding: 1.75rem 2rem 3.5rem 2rem;
   box-sizing: border-box;
@@ -15,73 +15,15 @@
   }
 }
 
-/* Header */
-.pageHeader {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 1.25rem;
-  flex-wrap: wrap;
-}
-
-.pageTitle {
-  font-size: 1.68rem;
-  font-weight: 800;
-  color: #0f172a;
-  letter-spacing: -0.02em;
-  margin: 0;
-}
-
-.pageSubtitle {
-  font-size: 0.88rem;
-  color: #64748b;
-  margin: 0.3rem 0 0 0;
-  line-height: 1.45;
-}
-
-.statusBadgesGroup {
-  display: flex;
-  align-items: center;
-  gap: 0.65rem;
-  flex-wrap: wrap;
-}
-
-.mlBadgeOnline {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  padding: 0.42rem 0.9rem;
-  background-color: #ecfdf5;
-  color: #047857;
-  border: 1px solid #a7f3d0;
-  border-radius: 9999px;
-  font-size: 0.78rem;
-  font-weight: 700;
-}
-
-.mlBadgeFallback {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  padding: 0.42rem 0.9rem;
-  background-color: #fffbeb;
-  color: #b45309;
-  border: 1px solid #fde68a;
-  border-radius: 9999px;
-  font-size: 0.78rem;
-  font-weight: 700;
-}
-
-/* Cards */
 .panelCard {
   background-color: #ffffff;
   border: 1px solid #e2e8f0;
   border-radius: 16px;
-  padding: 1.4rem 1.6rem;
+  padding: 1.5rem 1.7rem;
   box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
   display: flex;
   flex-direction: column;
-  gap: 1.15rem;
+  gap: 1.2rem;
 }
 
 .panelHeader {
@@ -91,25 +33,17 @@
   gap: 1rem;
   flex-wrap: wrap;
   border-bottom: 1px solid #f1f5f9;
-  padding-bottom: 0.85rem;
-}
-
-.panelTag {
-  font-size: 0.7rem;
-  font-weight: 800;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: #ea580c;
+  padding-bottom: 0.9rem;
 }
 
 .panelTitle {
-  font-size: 1.18rem;
+  font-size: 1.22rem;
   font-weight: 750;
   color: #0f172a;
-  margin: 0.15rem 0 0 0;
+  margin: 0;
+  letter-spacing: -0.015em;
 }
 
-/* Form Controls */
 .controlsGrid {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
@@ -145,7 +79,7 @@
   padding: 0.56rem 0.75rem;
   border: 1px solid #cbd5e1;
   border-radius: 8px;
-  font-size: 0.85rem;
+  font-size: 0.86rem;
   color: #0f172a;
   background-color: #ffffff;
   outline: none;
@@ -161,8 +95,9 @@
 .btnPrimary {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 0.45rem;
-  padding: 0.62rem 1.2rem;
+  padding: 0.62rem 1.25rem;
   background-color: #f36f21;
   color: #ffffff;
   border: 1px solid #ea580c;
@@ -170,8 +105,8 @@
   font-size: 0.86rem;
   font-weight: 700;
   cursor: pointer;
-  box-shadow: 0 3px 10px rgba(243, 111, 33, 0.24);
-  transition: all 0.15s ease;
+  box-shadow: 0 3px 10px rgba(243, 111, 33, 0.22);
+  transition: background-color 0.15s ease;
 }
 
 .btnPrimary:hover {
@@ -186,8 +121,9 @@
 .btnDark {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 0.45rem;
-  padding: 0.62rem 1.1rem;
+  padding: 0.58rem 1.05rem;
   background-color: #0f172a;
   color: #ffffff;
   border: none;
@@ -197,38 +133,73 @@
   cursor: pointer;
 }
 
-.btnDark:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
+.btnDark:hover {
+  background-color: #1e293b;
 }
 
-/* Metrics Cards Row */
-.metricsGrid {
+.removeRowBtn {
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  border: 1px solid #e2e8f0;
+  background-color: #ffffff;
+  color: #64748b;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.removeRowBtn:hover {
+  border-color: #fecaca;
+  background-color: #fef2f2;
+  color: #dc2626;
+}
+
+.summaryGrid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 0.9rem;
 }
 
-@media (max-width: 960px) {
-  .metricsGrid {
+@media (max-width: 720px) {
+  .summaryGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.pollInputsRow {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.85rem;
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 0.9rem 1rem;
+}
+
+@media (max-width: 820px) {
+  .pollInputsRow {
     grid-template-columns: repeat(2, 1fr);
   }
 }
 
-@media (max-width: 520px) {
-  .metricsGrid {
-    grid-template-columns: 1fr;
-  }
+.contextTagsRow {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
 }
 
 .metricTile {
   background-color: #f8fafc;
   border: 1px solid #e2e8f0;
   border-radius: 12px;
-  padding: 0.95rem 1.1rem;
+  padding: 1rem 1.15rem;
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: 0.22rem;
 }
 
 .metricTileHighlight {
@@ -236,47 +207,29 @@
   border: 1.5px solid #fdba74;
 }
 
+.metricLabel {
+  font-size: 0.8rem;
+  font-weight: 650;
+  color: #64748b;
+}
+
 .metricValue {
-  font-size: 1.55rem;
+  font-size: 1.65rem;
   font-weight: 800;
   color: #0f172a;
   line-height: 1.15;
 }
 
-.metricLabel {
-  font-size: 0.78rem;
-  font-weight: 650;
-  color: #64748b;
-}
-
-.metricSub {
-  font-size: 0.73rem;
-  color: #475569;
-  margin-top: 0.15rem;
-}
-
-/* Warning / Alert Banners */
-.warningBanner {
-  padding: 0.75rem 1rem;
-  background-color: #fffbeb;
-  border: 1px solid #fcd34d;
-  border-radius: 10px;
-  color: #92400e;
-  font-size: 0.84rem;
-  font-weight: 600;
-}
-
 .alertBannerRed {
-  padding: 0.72rem 1rem;
+  padding: 0.78rem 1rem;
   background-color: #fef2f2;
   border-left: 4px solid #ef4444;
   border-radius: 0 8px 8px 0;
   color: #991b1b;
-  font-size: 0.83rem;
+  font-size: 0.85rem;
   font-weight: 600;
 }
 
-/* Tables */
 .tableWrapper {
   width: 100%;
   overflow-x: auto;
@@ -288,20 +241,20 @@
   width: 100%;
   border-collapse: collapse;
   text-align: left;
-  font-size: 0.85rem;
+  font-size: 0.88rem;
 }
 
 .dataTable th {
   background-color: #f8fafc;
-  padding: 0.75rem 0.95rem;
-  font-weight: 650;
+  padding: 0.78rem 1rem;
+  font-weight: 700;
   color: #475569;
   border-bottom: 1px solid #e2e8f0;
   white-space: nowrap;
 }
 
 .dataTable td {
-  padding: 0.8rem 0.95rem;
+  padding: 0.82rem 1rem;
   border-bottom: 1px solid #f1f5f9;
   color: #1e293b;
 }
@@ -310,12 +263,11 @@
   border-bottom: none;
 }
 
-/* Status Pills */
 .pillGreen {
   display: inline-block;
-  padding: 0.2rem 0.6rem;
+  padding: 0.24rem 0.68rem;
   border-radius: 9999px;
-  font-size: 0.74rem;
+  font-size: 0.76rem;
   font-weight: 700;
   background-color: #dcfce7;
   color: #15803d;
@@ -323,85 +275,20 @@
 
 .pillGray {
   display: inline-block;
-  padding: 0.2rem 0.6rem;
+  padding: 0.24rem 0.68rem;
   border-radius: 9999px;
-  font-size: 0.74rem;
+  font-size: 0.76rem;
   font-weight: 700;
   background-color: #f1f5f9;
   color: #475569;
 }
 
-.pillRed {
-  display: inline-block;
-  padding: 0.2rem 0.6rem;
-  border-radius: 9999px;
-  font-size: 0.74rem;
-  font-weight: 700;
-  background-color: #fee2e2;
-  color: #b91c1c;
-}
-
 .pillAmber {
   display: inline-block;
-  padding: 0.2rem 0.6rem;
+  padding: 0.24rem 0.68rem;
   border-radius: 9999px;
-  font-size: 0.74rem;
+  font-size: 0.76rem;
   font-weight: 700;
   background-color: #fef3c7;
   color: #b45309;
-}
-
-/* Charts & 2-col layout */
-.twoColGrid {
-  display: grid;
-  grid-template-columns: 1.15fr 1fr;
-  gap: 1.25rem;
-}
-
-@media (max-width: 1024px) {
-  .twoColGrid {
-    grid-template-columns: 1fr;
-  }
-}
-
-.tabGroup {
-  display: inline-flex;
-  background-color: #f1f5f9;
-  border-radius: 8px;
-  padding: 3px;
-  gap: 3px;
-}
-
-.tabBtn {
-  padding: 0.35rem 0.75rem;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  font-size: 0.78rem;
-  font-weight: 650;
-  color: #64748b;
-  cursor: pointer;
-}
-
-.tabBtnActive {
-  background-color: #ffffff;
-  color: #0f172a;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
-}
-
-.tasteGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 0.75rem;
-}
-
-.tasteChipCard {
-  border: 1px solid #e2e8f0;
-  background-color: #f8fafc;
-  border-radius: 10px;
-  padding: 0.75rem 0.9rem;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 0.5rem;
 }

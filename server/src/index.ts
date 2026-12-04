@@ -9,7 +9,10 @@ dotenv.config();
 
 const app: Application = express();
 const PORT = process.env.PORT || 5000;
-const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:3000';
+const RAW_CLIENT_URLS = process.env.CLIENT_URL || 'http://localhost:3000';
+const ALLOWED_ORIGINS = RAW_CLIENT_URLS.split(',')
+  .map((u) => u.trim().replace(/\/$/, ''))
+  .filter(Boolean);
 
 // Connect to MongoDB
 connectDB();
@@ -19,11 +22,23 @@ app.use(helmet({
   crossOriginResourcePolicy: { policy: 'cross-origin' },
 }));
 
-// CORS configuration
-app.use(cors({
-  origin: CLIENT_URL,
-  credentials: true,
-}));
+// CORS configuration (supports exact origins + comma-separated origins + Vercel previews)
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin) return callback(null, true);
+      const cleanOrigin = origin.trim().replace(/\/$/, '');
+      if (
+        ALLOWED_ORIGINS.includes(cleanOrigin) ||
+        cleanOrigin.endsWith('.vercel.app')
+      ) {
+        return callback(null, true);
+      }
+      return callback(null, ALLOWED_ORIGINS[0] || true);
+    },
+    credentials: true,
+  })
+);
 
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
@@ -65,7 +80,7 @@ app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
 // Start server
 app.listen(PORT, () => {
   console.log(`Server is running at http://localhost:${PORT}`);
-  console.log(`Accepting requests from client at: ${CLIENT_URL}`);
+  console.log(`Accepting requests from clients: ${ALLOWED_ORIGINS.join(', ')}`);
 });
 
 export default app;

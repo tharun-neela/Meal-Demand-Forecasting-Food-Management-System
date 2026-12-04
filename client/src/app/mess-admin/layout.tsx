@@ -68,16 +68,6 @@ const NAV_GROUPS: NavGroup[] = [
           </svg>
         ),
       },
-      {
-        label: "Recipe Management",
-        href: "/mess-admin/recipes",
-        icon: (
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
-            <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
-          </svg>
-        ),
-      },
     ],
   },
   {
@@ -168,16 +158,7 @@ const NAV_GROUPS: NavGroup[] = [
     id: "preferences",
     title: "PREFERENCES",
     items: [
-      {
-        label: "Settings",
-        href: "/mess-admin/settings",
-        icon: (
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="12" cy="12" r="3" />
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
-          </svg>
-        ),
-      },
+
       {
         label: "Logout",
         action: "logout",
@@ -205,14 +186,14 @@ const SEARCH_OPTIONS: SearchItem[] = [
   { title: "Menu Management", category: "MAIN MENU", href: "/mess-admin/menus" },
   { title: "Dining Halls", category: "MAIN MENU", href: "/mess-admin/dining-halls" },
   { title: "Meal Schedules", category: "MAIN MENU", href: "/mess-admin/meal-schedules" },
-  { title: "Recipe Management", category: "MAIN MENU", href: "/mess-admin/recipes" },
+
   { title: "Student Management", category: "USER MANAGEMENT", href: "/mess-admin/students" },
   { title: "Staff & Roles", category: "USER MANAGEMENT", href: "/mess-admin/staff" },
   { title: "Calendar & Events", category: "OPERATIONS", href: "/mess-admin/calendar" },
   { title: "Waste Management", category: "OPERATIONS", href: "/mess-admin/waste-management" },
   { title: "Notifications", category: "COMMUNICATION", href: "/mess-admin/notifications" },
   { title: "Feedback & Complaints", category: "COMMUNICATION", href: "/mess-admin/feedback" },
-  { title: "Settings", category: "PREFERENCES", href: "/mess-admin/settings" },
+
 ];
 
 const ADMIN_NOTIFICATIONS = [
@@ -243,7 +224,7 @@ const PAGE_TITLES: Record<string, string> = {
   "/mess-admin/dining-halls": "Dining Halls",
   "/mess-admin/units": "Dining Halls",
   "/mess-admin/meal-schedules": "Meal Schedules",
-  "/mess-admin/recipes": "Recipe Management",
+
   "/mess-admin/students": "Student Management",
   "/mess-admin/staff": "Staff & Roles",
   "/mess-admin/calendar": "Calendar & Events",
@@ -251,7 +232,7 @@ const PAGE_TITLES: Record<string, string> = {
   "/mess-admin/analytics": "Waste Management",
   "/mess-admin/notifications": "Notifications",
   "/mess-admin/feedback": "Feedback & Complaints",
-  "/mess-admin/settings": "Settings",
+
 };
 
 export default function MessAdminLayout({

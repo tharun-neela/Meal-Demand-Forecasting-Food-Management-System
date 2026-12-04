@@ -1,6 +1,9 @@
 import mongoose from 'mongoose';
 import { WasteCategory, WasteLog, WasteRepurposeStatus } from '../models/WasteLog';
+import { KitchenPrepLog } from '../models/KitchenPrepLog';
 import { AppState } from '../models/AppState';
+import { ensureMongoConnected } from '../config/requireMongo';
+import { INITIAL_DINING_HALLS, listDiningHalls } from './diningHallStore';
 import { sameDiningHall } from './staffStore';
 
 export interface WasteLogDTO {
@@ -188,4 +191,264 @@ export async function saveWasteAiBoard(
     { upsert: true }
   );
   return board;
+}
+
+export interface AdminWasteDailyPoint {
+  date: string;
+  label: string;
+  wasteKg: number;
+  plateWasteKg: number;
+  kitchenSurplusKg: number;
+  manualWasteKg: number;
+}
+
+export interface AdminHallWasteSummary {
+  hallId: string;
+  name: string;
+  registered: number;
+  dailyKg: number;
+  avgDailyKg: number;
+  monthlyKg: number;
+  monthToDateKg: number;
+  yearlyKg: number;
+  plateWasteKg: number;
+  kitchenSurplusKg: number;
+  manualWasteKg: number;
+  daysTracked: number;
+}
+
+export interface AdminWasteOverviewDTO {
+  latestDate: string;
+  currentMonth: string;
+  currentYear: string;
+  totalsAcrossAllHalls: {
+    dailyKg: number;
+    avgDailyKg: number;
+    monthlyKg: number;
+    monthToDateKg: number;
+    yearlyKg: number;
+    plateWasteKg: number;
+    kitchenSurplusKg: number;
+    manualWasteKg: number;
+  };
+  halls: AdminHallWasteSummary[];
+  dailySeriesByHall: Record<string, AdminWasteDailyPoint[]>;
+  dailySeriesAll: AdminWasteDailyPoint[];
+}
+
+function formatShortDateLabel(isoDate: string): string {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  if (!y || !m || !d) return isoDate;
+  const dt = new Date(y, m - 1, d);
+  return dt.toLocaleDateString('en-US', { month: 'short', day: '2-digit' });
+}
+
+function shiftIsoDateDays(isoDate: string, deltaDays: number): string {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  if (!y || !m || !d) return isoDate;
+  const dt = new Date(y, m - 1, d + deltaDays);
+  const yy = dt.getFullYear();
+  const mm = String(dt.getMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
+export async function getAdminWasteOverview(): Promise<AdminWasteOverviewDTO> {
+  await ensureMongoConnected('load admin waste overview');
+
+  const [hallsResult, prepDocs, wasteDocs] = await Promise.all([
+    listDiningHalls(),
+    KitchenPrepLog.find({})
+      .select('hallId scheduleDate plateWasteKg kitchenSurplusKg')
+      .lean(),
+    WasteLog.find({})
+      .select('hallId scheduleDate totalFoodWastedKg')
+      .lean(),
+  ]);
+
+  const knownHalls =
+    hallsResult.data.length > 0 ? hallsResult.data : INITIAL_DINING_HALLS;
+
+  const hallMetaList = knownHalls.map((h) => ({
+    hallId: String(h.id || h.hallId).trim(),
+    name: String(h.name || h.id || h.hallId).trim(),
+    registered: Number(h.registered) || 0,
+  }));
+
+  const resolveHallEntry = (rawHallId: string) => {
+    const matched = hallMetaList.find(
+      (h) => h.hallId.toLowerCase() === rawHallId.toLowerCase() || sameDiningHall(h.hallId, rawHallId)
+    );
+    if (matched) return matched;
+    const fallbackId = String(rawHallId || 'bh-01').trim();
+    const created = { hallId: fallbackId, name: fallbackId, registered: 0 };
+    hallMetaList.push(created);
+    return created;
+  };
+
+  type AccumBucket = {
+    plateWasteKg: number;
+    kitchenSurplusKg: number;
+    manualWasteKg: number;
+  };
+
+  const perHallDate = new Map<string, Map<string, AccumBucket>>();
+  const allDatesSet = new Set<string>();
+
+  const ensureBucket = (hallId: string, date: string): AccumBucket => {
+    if (!perHallDate.has(hallId)) {
+      perHallDate.set(hallId, new Map<string, AccumBucket>());
+    }
+    const dateMap = perHallDate.get(hallId)!;
+    if (!dateMap.has(date)) {
+      dateMap.set(date, { plateWasteKg: 0, kitchenSurplusKg: 0, manualWasteKg: 0 });
+    }
+    return dateMap.get(date)!;
+  };
+
+  for (const doc of prepDocs) {
+    const date = String(doc.scheduleDate || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+    const hall = resolveHallEntry(String(doc.hallId || 'BH-01-M-1'));
+    const bucket = ensureBucket(hall.hallId, date);
+    bucket.plateWasteKg += Math.max(0, Number(doc.plateWasteKg) || 0);
+    bucket.kitchenSurplusKg += Math.max(0, Number(doc.kitchenSurplusKg) || 0);
+    allDatesSet.add(date);
+  }
+
+  for (const doc of wasteDocs) {
+    if (String((doc as { mitigationNotes?: string }).mitigationNotes || '') === 'Synced from Kitchen Prep Entry Portal') {
+      continue;
+    }
+    const date = String(doc.scheduleDate || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+    const hall = resolveHallEntry(String(doc.hallId || 'BH-01-M-1'));
+    const bucket = ensureBucket(hall.hallId, date);
+    bucket.manualWasteKg += Math.max(0, Number(doc.totalFoodWastedKg) || 0);
+    allDatesSet.add(date);
+  }
+
+  const sortedDates = Array.from(allDatesSet).sort();
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const latestDate = sortedDates.length > 0 ? sortedDates[sortedDates.length - 1] : todayIso;
+  const rolling30Start = shiftIsoDateDays(latestDate, -29);
+  const rolling365Start = shiftIsoDateDays(latestDate, -364);
+  const currentMonth = latestDate.slice(0, 7);
+  const currentYear = latestDate.slice(0, 4);
+
+  const dailySeriesByHall: Record<string, AdminWasteDailyPoint[]> = {};
+  const allCombinedMap = new Map<string, AccumBucket>();
+  const halls: AdminHallWasteSummary[] = [];
+
+  for (const hall of hallMetaList) {
+    const dateMap = perHallDate.get(hall.hallId) || new Map<string, AccumBucket>();
+    const hallDates = Array.from(dateMap.keys()).sort();
+
+    let dailyKg = 0;
+    let monthlyKg = 0;
+    let monthToDateKg = 0;
+    let yearlyKg = 0;
+    let plateWasteTotal = 0;
+    let kitchenSurplusTotal = 0;
+    let manualWasteTotal = 0;
+
+    const series: AdminWasteDailyPoint[] = hallDates.map((d) => {
+      const b = dateMap.get(d)!;
+      const wasteKg = Number(
+        (b.plateWasteKg + b.kitchenSurplusKg + b.manualWasteKg).toFixed(2)
+      );
+      const plate = Number(b.plateWasteKg.toFixed(2));
+      const surplus = Number(b.kitchenSurplusKg.toFixed(2));
+      const manual = Number(b.manualWasteKg.toFixed(2));
+
+      if (d === latestDate) dailyKg += wasteKg;
+      if (d >= rolling30Start && d <= latestDate) monthlyKg += wasteKg;
+      if (d.startsWith(currentMonth)) monthToDateKg += wasteKg;
+      if (d.startsWith(currentYear) || (d >= rolling365Start && d <= latestDate)) {
+        yearlyKg += wasteKg;
+      }
+
+      plateWasteTotal += plate;
+      kitchenSurplusTotal += surplus;
+      manualWasteTotal += manual;
+
+      if (!allCombinedMap.has(d)) {
+        allCombinedMap.set(d, { plateWasteKg: 0, kitchenSurplusKg: 0, manualWasteKg: 0 });
+      }
+      const comb = allCombinedMap.get(d)!;
+      comb.plateWasteKg += plate;
+      comb.kitchenSurplusKg += surplus;
+      comb.manualWasteKg += manual;
+
+      return {
+        date: d,
+        label: formatShortDateLabel(d),
+        wasteKg,
+        plateWasteKg: plate,
+        kitchenSurplusKg: surplus,
+        manualWasteKg: manual,
+      };
+    });
+
+    const totalAllLogged = series.reduce((s, p) => s + p.wasteKg, 0);
+    dailySeriesByHall[hall.hallId] = series;
+
+    halls.push({
+      hallId: hall.hallId,
+      name: hall.name,
+      registered: hall.registered,
+      dailyKg: Number(dailyKg.toFixed(1)),
+      avgDailyKg: hallDates.length > 0 ? Number((totalAllLogged / hallDates.length).toFixed(1)) : 0,
+      monthlyKg: Number(monthlyKg.toFixed(1)),
+      monthToDateKg: Number(monthToDateKg.toFixed(1)),
+      yearlyKg: Number(yearlyKg.toFixed(1)),
+      plateWasteKg: Number(plateWasteTotal.toFixed(1)),
+      kitchenSurplusKg: Number(kitchenSurplusTotal.toFixed(1)),
+      manualWasteKg: Number(manualWasteTotal.toFixed(1)),
+      daysTracked: hallDates.length,
+    });
+  }
+
+  const dailySeriesAll: AdminWasteDailyPoint[] = sortedDates.map((d) => {
+    const b = allCombinedMap.get(d) || { plateWasteKg: 0, kitchenSurplusKg: 0, manualWasteKg: 0 };
+    return {
+      date: d,
+      label: formatShortDateLabel(d),
+      wasteKg: Number((b.plateWasteKg + b.kitchenSurplusKg + b.manualWasteKg).toFixed(2)),
+      plateWasteKg: Number(b.plateWasteKg.toFixed(2)),
+      kitchenSurplusKg: Number(b.kitchenSurplusKg.toFixed(2)),
+      manualWasteKg: Number(b.manualWasteKg.toFixed(2)),
+    };
+  });
+
+  const sumDaily = halls.reduce((s, h) => s + h.dailyKg, 0);
+  const sumMonthly = halls.reduce((s, h) => s + h.monthlyKg, 0);
+  const sumMtd = halls.reduce((s, h) => s + h.monthToDateKg, 0);
+  const sumYearly = halls.reduce((s, h) => s + h.yearlyKg, 0);
+  const sumPlate = halls.reduce((s, h) => s + h.plateWasteKg, 0);
+  const sumSurplus = halls.reduce((s, h) => s + h.kitchenSurplusKg, 0);
+  const sumManual = halls.reduce((s, h) => s + h.manualWasteKg, 0);
+  const totalCombined = dailySeriesAll.reduce((s, p) => s + p.wasteKg, 0);
+
+  return {
+    latestDate,
+    currentMonth,
+    currentYear,
+    totalsAcrossAllHalls: {
+      dailyKg: Number(sumDaily.toFixed(1)),
+      avgDailyKg:
+        dailySeriesAll.length > 0
+          ? Number((totalCombined / dailySeriesAll.length).toFixed(1))
+          : 0,
+      monthlyKg: Number(sumMonthly.toFixed(1)),
+      monthToDateKg: Number(sumMtd.toFixed(1)),
+      yearlyKg: Number(sumYearly.toFixed(1)),
+      plateWasteKg: Number(sumPlate.toFixed(1)),
+      kitchenSurplusKg: Number(sumSurplus.toFixed(1)),
+      manualWasteKg: Number(sumManual.toFixed(1)),
+    },
+    halls,
+    dailySeriesByHall,
+    dailySeriesAll,
+  };
 }

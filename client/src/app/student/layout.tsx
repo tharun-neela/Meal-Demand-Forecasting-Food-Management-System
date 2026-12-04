@@ -121,28 +121,7 @@ const NAV_ITEMS: NavItem[] = [
       </svg>
     ),
   },
-  {
-    label: "Change Mess",
-    href: "/student/change-mess",
-    icon: (
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="m16 3 4 4-4 4" />
-        <path d="M20 7H4" />
-        <path d="m8 21-4-4 4-4" />
-        <path d="M4 17h16" />
-      </svg>
-    ),
-  },
-  {
-    label: "Profile",
-    href: "/student/profile",
-    icon: (
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
-        <circle cx="12" cy="7" r="4" />
-      </svg>
-    ),
-  },
+
 ];
 
 interface SearchOption {
@@ -160,8 +139,7 @@ const SEARCH_OPTIONS: SearchOption[] = [
   { title: "Student Dashboard", category: "Overview", href: "/student/dashboard", keywords: ["home", "overview", "summary", "main"] },
   { title: "Notifications", category: "Alerts", href: "/student/notifications", keywords: ["alerts", "updates", "announcements", "bell"] },
   { title: "Mess Feedback", category: "Support", href: "/student/feedback", keywords: ["rating", "review", "taste", "hygiene"] },
-  { title: "Change Mess", category: "Services", href: "/student/change-mess", keywords: ["switch", "transfer", "hostel", "mess change"] },
-  { title: "Student Profile", category: "Account", href: "/student/profile", keywords: ["user", "account", "details", "registration", "tharun"] },
+
 ];
 
 
@@ -175,8 +153,7 @@ const PAGE_TITLES: Record<string, string> = {
   "/student/analytics": "Meal Analytics",
   "/student/notifications": "Notifications",
   "/student/feedback": "Feedback",
-  "/student/change-mess": "Change Mess",
-  "/student/profile": "Profile",
+
 };
 
 interface SearchItemResult {
@@ -985,33 +962,7 @@ export default function StudentLayout({
                     </div>
 
                     <div className={styles.profileDropdownLinks}>
-                      <Link
-                        href="/student/profile"
-                        prefetch={true}
-                        onClick={() => setIsProfileOpen(false)}
-                        className={styles.profileDropdownLink}
-                      >
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
-                          <circle cx="12" cy="7" r="4" />
-                        </svg>
-                        <span>Student Profile</span>
-                      </Link>
 
-                      <Link
-                        href="/student/change-mess"
-                        prefetch={true}
-                        onClick={() => setIsProfileOpen(false)}
-                        className={styles.profileDropdownLink}
-                      >
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="m16 3 4 4-4 4" />
-                          <path d="M20 7H4" />
-                          <path d="m8 21-4-4 4-4" />
-                          <path d="M4 17h16" />
-                        </svg>
-                        <span>Change Mess</span>
-                      </Link>
 
                       <Link
                         href="/student/history"

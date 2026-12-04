@@ -2,14 +2,15 @@ import { DiningHall } from '../models/DiningHall';
 import { StudentPoll } from '../models/StudentPoll';
 import { MealAttendance } from '../models/MealAttendance';
 import { KitchenPrepLog } from '../models/KitchenPrepLog';
-import { DemandForecast, IDishPrepPlan } from '../models/DemandForecast';
-import { Feedback } from '../models/Feedback';
-import { WasteLog } from '../models/WasteLog';
 import {
+  DemandForecast,
+  IDishPrepPlan,
   DayType,
   MealTypeUpper,
   WeatherType,
-} from '../data/mlDatasetGenerator';
+} from '../models/DemandForecast';
+import { Feedback } from '../models/Feedback';
+import { WasteLog } from '../models/WasteLog';
 import { ensureMongoConnected } from '../config/requireMongo';
 
 function isDbConnected(): boolean {
@@ -48,7 +49,7 @@ export async function upsertStudentPoll(params: {
   hallId: string;
   targetDate: string;
   mealType: string;
-  choice: 'YES' | 'NO';
+  choice: 'YES' | 'NOT_SURE' | 'NO';
 }) {
   await ensureMongoConnected('save student poll');
   const normHall = normalizeHallId(params.hallId);
@@ -94,6 +95,7 @@ export async function getPollSummary(hallId: string, targetDate: string, mealTyp
   const hall = await getHallInfo(normHall);
 
   let yesCount = 0;
+  let notSureCount = 0;
   let noCount = 0;
 
   const agg = await StudentPoll.aggregate([
@@ -102,31 +104,11 @@ export async function getPollSummary(hallId: string, targetDate: string, mealTyp
   ]);
   for (const row of agg) {
     if (row._id === 'YES') yesCount = row.count;
+    if (row._id === 'NOT_SURE') notSureCount = row.count;
     if (row._id === 'NO') noCount = row.count;
   }
-  const existingForecast = await DemandForecast.findOne({
-    hallId: normHall,
-    targetDate,
-    mealType: normMeal,
-  }).lean();
-  if (yesCount + noCount <= 10 && existingForecast && existingForecast.pollYesCount > 10) {
-    yesCount = existingForecast.pollYesCount;
-    noCount = existingForecast.pollNoCount;
-  }
 
-  // Realistic active poll baseline when testing a fresh date with <= 5 raw clicks
-  if (yesCount === 0 && noCount === 0) {
-    const baseParticipation = normMeal === 'LUNCH' ? 0.68 : normMeal === 'DINNER' ? 0.64 : 0.56;
-    yesCount = Math.round(hall.registered * baseParticipation);
-    noCount = Math.round(hall.registered * 0.14);
-  } else if (yesCount + noCount < 15) {
-    // Augment sparse manual demo clicks with baseline hostel poll population so headcount forecast reflects hall capacity
-    const baseParticipation = normMeal === 'LUNCH' ? 0.68 : normMeal === 'DINNER' ? 0.64 : 0.56;
-    yesCount += Math.round(hall.registered * baseParticipation);
-    noCount += Math.round(hall.registered * 0.14);
-  }
-
-  const noResponseCount = Math.max(0, hall.registered - yesCount - noCount);
+  const noResponseCount = Math.max(0, hall.registered - yesCount - notSureCount - noCount);
   return {
     hallId: normHall,
     hallName: hall.name,
@@ -134,6 +116,7 @@ export async function getPollSummary(hallId: string, targetDate: string, mealTyp
     mealType: normMeal,
     registeredStudents: hall.registered,
     pollYesCount: yesCount,
+    pollNotSureCount: notSureCount,
     pollNoCount: noCount,
     noResponseCount,
   };
@@ -212,7 +195,7 @@ export async function recordGateScanHeadcount(params: {
       actualGateScanHeadcount: actual,
       forecastError: 0,
       mapeErrorPct: 0,
-      modelSource: 'PYTHON_ML',
+      modelSource: 'LLM_BOT',
     });
     return created.toObject();
   }
@@ -353,7 +336,7 @@ export async function saveGeneratedForecast(forecastPayload: {
   dishPrepPlans: IDishPrepPlan[];
   dishNames: string[];
   explanations?: Record<string, number>;
-  modelSource: 'PYTHON_ML' | 'FALLBACK_LOCAL';
+  modelSource: 'LLM_BOT' | 'PYTHON_ML' | 'FALLBACK_LOCAL';
 }) {
   const normHall = normalizeHallId(forecastPayload.hallId);
   const normMeal = normalizeMealType(forecastPayload.mealType);
@@ -373,6 +356,101 @@ export async function saveGeneratedForecast(forecastPayload: {
     { upsert: true, new: true }
   ).lean();
   return saved;
+}
+
+export async function getPreviousMenuContext(params: {
+  hallId: string;
+  mealType: string;
+  targetDate: string;
+  dishes: string[];
+}) {
+  await ensureMongoConnected('load previous wastage and attendance context');
+  const normHall = normalizeHallId(params.hallId);
+  const normMeal = normalizeMealType(params.mealType);
+  const targetDishSet = new Set(params.dishes.map((d) => d.trim().toLowerCase()));
+
+  const prepDocs = await KitchenPrepLog.find({
+    hallId: normHall,
+    mealType: normMeal,
+    scheduleDate: { $lt: params.targetDate },
+  })
+    .sort({ scheduleDate: -1 })
+    .limit(60)
+    .lean();
+
+  if (prepDocs.length > 0) {
+    // Group by scheduleDate preserving most recent order
+    const byDate = new Map<string, typeof prepDocs>();
+    for (const d of prepDocs) {
+      if (!byDate.has(d.scheduleDate)) byDate.set(d.scheduleDate, []);
+      byDate.get(d.scheduleDate)!.push(d);
+    }
+
+    let chosenDate = prepDocs[0].scheduleDate;
+    for (const [dateStr, list] of byDate.entries()) {
+      const hasOverlap = list.some((item) =>
+        targetDishSet.has(item.dishName.trim().toLowerCase())
+      );
+      if (hasOverlap) {
+        chosenDate = dateStr;
+        break;
+      }
+    }
+
+    const dayLogs = byDate.get(chosenDate) || [];
+    const totalWastedKg = Number(
+      dayLogs.reduce((s, d) => s + (d.plateWasteKg || 0) + (d.kitchenSurplusKg || 0), 0).toFixed(1)
+    );
+    const previousArrivedStudents = Math.max(
+      0,
+      ...dayLogs.map((d) => Number(d.actualHeadcount) || 0)
+    );
+
+    return {
+      hasPreviousRecord: true,
+      previousDate: chosenDate,
+      previousWastageKg: totalWastedKg,
+      previousArrivedStudents,
+      previousDishBreakdown: dayLogs.map((d) => ({
+        dishName: d.dishName,
+        foodMadeKg: Number((d.foodMadeKg || 0).toFixed(1)),
+        wastedKg: Number(((d.plateWasteKg || 0) + (d.kitchenSurplusKg || 0)).toFixed(1)),
+      })),
+    };
+  }
+
+  // Fallback check against manual WasteLog for same hall & meal
+  const wasteLog = await WasteLog.findOne({
+    hallId: normHall,
+    mealType: normMeal.toLowerCase(),
+    scheduleDate: { $lt: params.targetDate },
+  })
+    .sort({ scheduleDate: -1 })
+    .lean();
+
+  if (wasteLog) {
+    return {
+      hasPreviousRecord: true,
+      previousDate: wasteLog.scheduleDate,
+      previousWastageKg: Number((wasteLog.totalFoodWastedKg || 0).toFixed(1)),
+      previousArrivedStudents: Number(wasteLog.peopleFed || wasteLog.headcountServed || 0),
+      previousDishBreakdown: [
+        {
+          dishName: wasteLog.dishName || `${normMeal} Service`,
+          foodMadeKg: 0,
+          wastedKg: Number((wasteLog.totalFoodWastedKg || 0).toFixed(1)),
+        },
+      ],
+    };
+  }
+
+  return {
+    hasPreviousRecord: false,
+    previousDate: null as string | null,
+    previousWastageKg: 0,
+    previousArrivedStudents: 0,
+    previousDishBreakdown: [] as { dishName: string; foodMadeKg: number; wastedKg: number }[],
+  };
 }
 
 export async function exportHistoryForMl() {
@@ -454,7 +532,7 @@ export async function exportHistoryForMl() {
       mealHistory,
       dishHistory,
       dishRatingMap: dishRatingAverages,
-      recentForecasts: [...forecasts].reverse().slice(0, 20),
+      recentForecasts: [...forecasts].reverse().slice(0, 60),
       storageSource: 'MONGODB' as const,
     };
   }

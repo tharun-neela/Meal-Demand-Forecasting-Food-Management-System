@@ -1,381 +1,407 @@
 "use client";
 
 import React, { useState, useEffect, useMemo, useCallback } from "react";
-import {
-  ResponsiveContainer,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  Legend,
-} from "recharts";
 import styles from "./managerForecast.module.css";
 import { getEffectiveMenuForDate, MealService } from "../../student/menu/menuData";
-
-const API_BASE = "http://localhost:5000/api";
+import { getApiBaseUrl } from "../../student/menu/menuSyncHelper";
+import { useRealtimeSync } from "@/lib/realtimeSync";
 
 interface DishPrepPlan {
   dishName: string;
+  popularity?: "Popular" | "Regular" | "Less Popular";
+  perStudentGrams?: number;
   foodQuantityPerHeadKg: number;
-  safetyBufferRatio: number;
   predictedFoodKg: number;
   tasteSignal: "LIKED" | "NEUTRAL" | "DISLIKED";
-  avgPlateWastePct: number;
 }
 
 interface ForecastResponseData {
-  modelSource: "PYTHON_ML" | "FALLBACK_LOCAL";
-  warning?: string | null;
-  modelBackend: string;
+  calendarContext?: {
+    dayType: string;
+    calendarDetectedDayType: string;
+    eventTitles: string[];
+  };
+  previousContext?: {
+    hasPreviousRecord: boolean;
+    previousDate: string | null;
+    previousWastageKg: number;
+    previousArrivedStudents: number;
+  };
   pollSummary: {
     registeredStudents: number;
     pollYesCount: number;
+    pollNotSureCount: number;
     pollNoCount: number;
     noResponseCount: number;
+    dbPollYesCount?: number;
+    dbPollNotSureCount?: number;
+    dbPollNoCount?: number;
   };
   prediction: {
     hallId: string;
     scheduleDate: string;
     mealType: string;
-    learnedShowUpRate: number;
-    pollEstimate: number;
-    menuPopularityMultiplier: number;
     predictedHeadcount: number;
-    baseUncertaintyMargin90: number;
-    closedLoopAdjustmentFactor: number;
-    uncertaintyMargin: number;
     headcountToCookFor: number;
     dishPrepPlans: DishPrepPlan[];
-    explanations: Record<string, number>;
   };
 }
 
-interface BreakdownMetric {
-  group: string;
-  count: number;
-  mapePct: number;
-  meanSignedError: number;
-  overPredictedPct: number;
-  underPredictedPct: number;
-}
-
-interface EvaluationReport {
-  evaluatorSource: "PYTHON_ML" | "FALLBACK_LOCAL";
-  storageSource?: string;
-  totalRecordsEvaluated: number;
-  overallMapePct: number;
-  overPredictedPct: number;
-  underPredictedPct: number;
-  meanSignedError: number;
-  byMealType: BreakdownMetric[];
-  byHall: BreakdownMetric[];
-  byDayType: BreakdownMetric[];
-  worst5Meals: {
-    scheduleDate: string;
-    hallId: string;
-    mealType: string;
-    dayType: string;
-    predictedHeadcount: number;
-    actualGateScanHeadcount: number;
-    forecastError: number;
-    absPctError: number;
-  }[];
-  recentWasteEntries: {
-    dishName: string;
-    hallId: string;
-    scheduleDate: string;
-    mealType: string;
-    foodMadeKg: number;
-    foodServedKg: number;
-    foodConsumedKg: number;
-    predictedNeededKg: number | null;
-    excessOrShortageStatus: "EXCESS" | "SHORTAGE" | "BALANCED";
-    excessOrShortageKg: number;
-    servedPerHeadKg: number;
-    normPerHeadKg: number;
-    portionStatus: "OVER_PORTION" | "UNDER_PORTION" | "NORMAL";
-    portionDeviationPct: number;
-  }[];
-  tasteSignals: {
-    dishName: string;
-    mealsEvaluated: number;
-    rollingPlateWastePct: number;
-    tasteSignal: "LIKED" | "NEUTRAL" | "DISLIKED";
-    alert?: string | null;
-  }[];
-  alerts: string[];
-}
-
-interface ActualEntryDraft {
+interface WastageEntryRow {
   dishName: string;
   foodMadeKg: number;
   kitchenSurplusKg: number;
-  shortageKg: number;
   plateWasteKg: number;
 }
 
+interface HallOption {
+  hallId: string;
+  name: string;
+  registered: number;
+}
+
+type MealSlot = "BREAKFAST" | "LUNCH" | "SNACKS" | "DINNER";
+
+const DEFAULT_HALL_OPTIONS: HallOption[] = [
+  { hallId: "BH-01-M-1", name: "BH-01 Mess", registered: 1500 },
+  { hallId: "BH-02-M-1", name: "BH-02 Mess", registered: 1200 },
+  { hallId: "BH-03-M-1", name: "BH-03 Mess", registered: 1100 },
+  { hallId: "BH-04-M-1", name: "BH-04 Mess", registered: 1950 },
+  { hallId: "BH-05-M-1", name: "BH-05 Mess", registered: 1400 },
+];
+
+const MEAL_LABELS: Record<MealSlot, string> = {
+  BREAKFAST: "Breakfast",
+  LUNCH: "Lunch",
+  SNACKS: "Snacks",
+  DINNER: "Dinner",
+};
+
+function toCanonicalHallId(raw?: string | null): string {
+  const clean = String(raw || "").trim().toUpperCase();
+  const match = clean.match(/BH-?0*(\d+)/);
+  if (match) {
+    return `BH-${match[1].padStart(2, "0")}-M-1`;
+  }
+  return clean || "BH-01-M-1";
+}
+
+function getDefaultMealSlot(): MealSlot {
+  const hr = new Date().getHours();
+  if (hr < 11) return "BREAKFAST";
+  if (hr < 16) return "LUNCH";
+  if (hr < 19) return "SNACKS";
+  return "DINNER";
+}
+
+function extractMenuDishes(dateStr: string, mealSlot: MealSlot): string[] {
+  if (!dateStr) return ["Dal Makhani", "Jeera Rice", "Roti", "Boondi Raita"];
+  const [y, m, d] = dateStr.split("-").map(Number);
+  if (isNaN(y) || isNaN(m) || isNaN(d)) {
+    return ["Dal Makhani", "Jeera Rice", "Roti", "Boondi Raita"];
+  }
+  const info = getEffectiveMenuForDate(new Date(y, m - 1, d));
+  const mealKey = mealSlot.toLowerCase() as MealService["id"];
+  const mealObj = info.dayMenu.meals[mealKey];
+  const flatDishes: string[] = [];
+  for (const sec of mealObj.sections) {
+    if (sec.category.toLowerCase().includes("beverage")) continue;
+    for (const item of sec.items) {
+      flatDishes.push(item);
+    }
+  }
+  return flatDishes.length > 0
+    ? flatDishes.slice(0, 6)
+    : ["Dal Makhani", "Jeera Rice", "Roti", "Boondi Raita"];
+}
+
 export default function MessManagerForecastPage() {
+  const [hallOptions, setHallOptions] = useState<HallOption[]>(DEFAULT_HALL_OPTIONS);
   const [hallId, setHallId] = useState("BH-01-M-1");
   const [targetDate, setTargetDate] = useState("");
-  const [mealType, setMealType] = useState<"BREAKFAST" | "LUNCH" | "SNACKS" | "DINNER">("LUNCH");
-  const [dayType, setDayType] = useState("REGULAR");
+  const [mealType, setMealType] = useState<MealSlot>("LUNCH");
+  const [dayType, setDayType] = useState("AUTO");
   const [weather, setWeather] = useState("CLEAR");
 
-  // Forecast & Training state
-  const [forecastData, setForecastData] = useState<ForecastResponseData | null>(null);
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [isRetraining, setIsRetraining] = useState(false);
-  const [trainMetricsBanner, setTrainMetricsBanner] = useState<string | null>(null);
-  const [forecastError, setForecastError] = useState<string | null>(null);
+  // Student Poll values (loaded from DB, editable for instant planning adjustments)
+  const [pollYes, setPollYes] = useState<string>("");
+  const [pollNotSure, setPollNotSure] = useState<string>("");
+  const [pollNo, setPollNo] = useState<string>("");
+  const [hasCustomPoll, setHasCustomPoll] = useState(false);
 
-  // Evaluation Report (Stage 5 MAPE + Stage 6 Waste & Taste)
-  const [evalReport, setEvalReport] = useState<EvaluationReport | null>(null);
-  const [chartView, setChartView] = useState<"meal" | "hall" | "dayType">("meal");
+  const [cookingPlan, setCookingPlan] = useState<ForecastResponseData | null>(null);
+  const [isLoadingPlan, setIsLoadingPlan] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Post-meal Gate Scan & Kitchen Actuals form
-  const [actualGateCount, setActualGateCount] = useState<number>(720);
-  const [actualDishDrafts, setActualDishDrafts] = useState<ActualEntryDraft[]>([
-    { dishName: "Dal Makhani", foodMadeKg: 118, kitchenSurplusKg: 4, shortageKg: 0, plateWasteKg: 6.5 },
-    { dishName: "Jeera Rice", foodMadeKg: 138, kitchenSurplusKg: 5, shortageKg: 0, plateWasteKg: 11.2 },
-    { dishName: "Roti", foodMadeKg: 94, kitchenSurplusKg: 3, shortageKg: 0, plateWasteKg: 6.8 },
+  // Food wastage entry form
+  const [studentsAte, setStudentsAte] = useState<number>(0);
+  const [wastageRows, setWastageRows] = useState<WastageEntryRow[]>([
+    { dishName: "Dal Makhani", foodMadeKg: 100, kitchenSurplusKg: 0, plateWasteKg: 0 },
   ]);
-  const [isSubmittingActuals, setIsSubmittingActuals] = useState(false);
-  const [actualsSuccessMsg, setActualsSuccessMsg] = useState<string | null>(null);
+  const [isSavingWastage, setIsSavingWastage] = useState(false);
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
-  const loadHealthAndAnalytics = useCallback(async () => {
-    try {
-      const eRes = await fetch(`${API_BASE}/forecasts/mape-report`);
-      const eJson = await eRes.json();
-      if (eJson.success) {
-        setEvalReport(eJson);
+  const menuDishes = useMemo(
+    () => extractMenuDishes(targetDate, mealType),
+    [targetDate, mealType]
+  );
+
+  const fetchCookingPlan = useCallback(
+    async (params: {
+      hall: string;
+      date: string;
+      meal: MealSlot;
+      dType: string;
+      wthr: string;
+      dishes: string[];
+      customPoll?: { pollYesCount: number; pollNotSureCount: number; pollNoCount: number } | null;
+    }) => {
+      if (!params.date) return;
+      setIsLoadingPlan(true);
+      setErrorMsg(null);
+      try {
+        const res = await fetch(`${getApiBaseUrl()}/forecasts/generate`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            hallId: params.hall,
+            scheduleDate: params.date,
+            mealType: params.meal,
+            dayType: params.dType,
+            weather: params.wthr,
+            dishes: params.dishes,
+            ...(params.customPoll ? { pollOverride: params.customPoll } : {}),
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          throw new Error("Unable to load cooking plan right now.");
+        }
+        const typed = data as ForecastResponseData;
+        setCookingPlan(typed);
+        if (!params.customPoll) {
+          setPollYes(String(typed.pollSummary.pollYesCount));
+          setPollNotSure(String(typed.pollSummary.pollNotSureCount));
+          setPollNo(String(typed.pollSummary.pollNoCount));
+        }
+        setStudentsAte(typed.prediction.predictedHeadcount);
+        if (typed.prediction.dishPrepPlans.length > 0) {
+          setWastageRows(
+            typed.prediction.dishPrepPlans.map((p) => ({
+              dishName: p.dishName,
+              foodMadeKg: Number(p.predictedFoodKg.toFixed(1)),
+              kitchenSurplusKg: 0,
+              plateWasteKg: 0,
+            }))
+          );
+        }
+      } catch {
+        setErrorMsg("Unable to load cooking plan right now. Please check connection and try again.");
+      } finally {
+        setIsLoadingPlan(false);
       }
-    } catch {
-      // Backend offline
-    }
-  }, []);
+    },
+    []
+  );
 
+  // Initialize defaults & dining halls on mount
   useEffect(() => {
     let active = true;
 
     const init = async () => {
-      await Promise.resolve();
-      if (!active) return;
-
       const todayIso = new Date().toISOString().split("T")[0];
-      setTargetDate(todayIso);
-
+      const slot = getDefaultMealSlot();
+      let resolvedHall = "BH-01-M-1";
       try {
         const storedHall = localStorage.getItem("lpu_user_hall_id");
-        if (storedHall) setHallId(storedHall);
+        if (storedHall) resolvedHall = toCanonicalHallId(storedHall);
       } catch {
         // ignore
       }
 
-      void loadHealthAndAnalytics();
+      if (!active) return;
+      setTargetDate(todayIso);
+      setMealType(slot);
+      setHallId(resolvedHall);
+
+      try {
+        const hallsRes = await fetch(`${getApiBaseUrl()}/dining-halls`, { cache: "no-store" });
+        const hallsJson = await hallsRes.json();
+        if (active && hallsJson.success && Array.isArray(hallsJson.data) && hallsJson.data.length > 0) {
+          setHallOptions(
+            hallsJson.data.map(
+              (h: { id?: string; hallId?: string; name?: string; registered?: number }) => ({
+                hallId: toCanonicalHallId(h.id || h.hallId),
+                name: String(h.name || h.id || "Mess Hall"),
+                registered: Number(h.registered) || 1200,
+              })
+            )
+          );
+        }
+      } catch {
+        // keep default hall list
+      }
     };
 
     void init();
     return () => {
       active = false;
     };
-  }, [loadHealthAndAnalytics]);
+  }, []);
 
-  // Extract dishes for current Date + Meal from menuData.ts
-  const menuDishesForSelection = useMemo(() => {
-    if (!targetDate) return ["Dal Makhani", "Jeera Rice", "Roti", "Boondi Raita"];
-    const [y, m, d] = targetDate.split("-").map(Number);
-    if (isNaN(y) || isNaN(m) || isNaN(d)) {
-      return ["Dal Makhani", "Jeera Rice", "Roti", "Boondi Raita"];
-    }
-    const info = getEffectiveMenuForDate(new Date(y, m - 1, d));
-    const mealKey = mealType.toLowerCase() as MealService["id"];
-    const mealObj = info.dayMenu.meals[mealKey];
-    const flatDishes: string[] = [];
-    for (const sec of mealObj.sections) {
-      if (sec.category.toLowerCase().includes("beverage")) continue;
-      for (const item of sec.items) {
-        flatDishes.push(item);
-      }
-    }
-    return flatDishes.slice(0, 6);
-  }, [targetDate, mealType]);
-
-  const handleGenerateForecast = async () => {
+  // Load cooking plan automatically when meal/date/hall/context changes (resets custom poll override)
+  useEffect(() => {
     if (!targetDate) return;
-    setIsGenerating(true);
-    setForecastError(null);
-    try {
-      const res = await fetch(`${API_BASE}/forecasts/generate`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          hallId,
-          scheduleDate: targetDate,
-          mealType,
-          dayType,
-          weather,
-          dishes: menuDishesForSelection,
-        }),
+    let active = true;
+    void (async () => {
+      await Promise.resolve();
+      if (!active) return;
+      setHasCustomPoll(false);
+      await fetchCookingPlan({
+        hall: hallId,
+        date: targetDate,
+        meal: mealType,
+        dType: dayType,
+        wthr: weather,
+        dishes: menuDishes,
+        customPoll: null,
       });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.message || "Failed to generate demand forecast");
-      }
-      setForecastData(data);
-      setActualGateCount(data.prediction.predictedHeadcount);
-      if (Array.isArray(data.prediction.dishPrepPlans) && data.prediction.dishPrepPlans.length > 0) {
-        setActualDishDrafts(
-          data.prediction.dishPrepPlans.map((p: DishPrepPlan) => ({
-            dishName: p.dishName,
-            foodMadeKg: p.predictedFoodKg,
-            kitchenSurplusKg: 2,
-            shortageKg: 0,
-            plateWasteKg: Number((p.predictedFoodKg * 0.07).toFixed(1)),
-          }))
-        );
-      }
-      void loadHealthAndAnalytics();
-    } catch (err: unknown) {
-      setForecastError(err instanceof Error ? err.message : "Network error generating forecast.");
-    } finally {
-      setIsGenerating(false);
-    }
-  };
+    })();
+    return () => {
+      active = false;
+    };
+  }, [hallId, targetDate, mealType, dayType, weather, menuDishes, fetchCookingPlan]);
 
-  const handleRetrainModel = async () => {
-    setIsRetraining(true);
-    setTrainMetricsBanner(null);
-    setForecastError(null);
-    try {
-      const res = await fetch(`${API_BASE}/forecasts/retrain`, { method: "POST" });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.message || "Retraining failed");
-      }
-      setTrainMetricsBanner(
-        `Forecast calibrated on ${data.trainedSamples} historical meals (${data.dishCount} dishes) • Avg variance: ±${data.cvMae} heads (${data.cvMapePct}% error)`
-      );
-      void loadHealthAndAnalytics();
-    } catch (err: unknown) {
-      setForecastError(err instanceof Error ? err.message : "Retraining failed.");
-    } finally {
-      setIsRetraining(false);
-    }
-  };
+  useRealtimeSync(["polls", "calendar", "attendance"], () => {
+    if (!targetDate || hasCustomPoll) return;
+    void fetchCookingPlan({
+      hall: hallId,
+      date: targetDate,
+      meal: mealType,
+      dType: dayType,
+      wthr: weather,
+      dishes: menuDishes,
+      customPoll: null,
+    });
+  });
 
-  const handleSubmitKitchenActuals = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleManualUpdatePlan = () => {
     if (!targetDate) return;
-    setIsSubmittingActuals(true);
-    setActualsSuccessMsg(null);
+    const override = hasCustomPoll
+      ? {
+          pollYesCount: Math.max(0, Number(pollYes) || 0),
+          pollNotSureCount: Math.max(0, Number(pollNotSure) || 0),
+          pollNoCount: Math.max(0, Number(pollNo) || 0),
+        }
+      : null;
+    void fetchCookingPlan({
+      hall: hallId,
+      date: targetDate,
+      meal: mealType,
+      dType: dayType,
+      wthr: weather,
+      dishes: menuDishes,
+      customPoll: override,
+    });
+  };
+
+  const handleResetToLivePoll = () => {
+    setHasCustomPoll(false);
+    void fetchCookingPlan({
+      hall: hallId,
+      date: targetDate,
+      meal: mealType,
+      dType: dayType,
+      wthr: weather,
+      dishes: menuDishes,
+      customPoll: null,
+    });
+  };
+
+  const handleSaveFoodWastage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!targetDate || wastageRows.length === 0) return;
+    setIsSavingWastage(true);
+    setSavedNotice(null);
+    setErrorMsg(null);
     try {
-      const res = await fetch(`${API_BASE}/kitchen/entry`, {
+      const res = await fetch(`${getApiBaseUrl()}/kitchen/entry`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           hallId,
           scheduleDate: targetDate,
           mealType,
-          actualHeadcount: actualGateCount,
-          entries: actualDishDrafts,
+          actualHeadcount: Math.max(1, studentsAte),
+          entries: wastageRows.map((r) => ({
+            dishName: r.dishName.trim() || "Mess Item",
+            foodMadeKg: Math.max(0, r.foodMadeKg),
+            kitchenSurplusKg: Math.max(0, r.kitchenSurplusKg),
+            shortageKg: 0,
+            plateWasteKg: Math.max(0, r.plateWasteKg),
+          })),
         }),
       });
       const json = await res.json();
       if (!res.ok || !json.success) {
-        throw new Error(json.message || "Failed to record kitchen actuals");
+        throw new Error(json.message || "Could not save food wastage.");
       }
-      setActualsSuccessMsg(
-        `Saved gate scan (${actualGateCount}) + ${actualDishDrafts.length} dish logs into History & refreshed Stage 5/6 analytics!`
-      );
-      if (json.analysis) {
-        setEvalReport((prev) => ({
-          ...(prev || { totalRecordsEvaluated: 0, recentForecasts: [] }),
-          evaluatorSource: json.evaluatorSource,
-          ...json.analysis,
-        }));
-      }
-      void loadHealthAndAnalytics();
-    } catch (err: unknown) {
-      setForecastError(err instanceof Error ? err.message : "Failed to save kitchen actuals");
+
+      setSavedNotice(`Saved food wastage for ${MEAL_LABELS[mealType]} (${targetDate}).`);
+    } catch {
+      setErrorMsg("Could not save food wastage. Please check connection and try again.");
     } finally {
-      setIsSubmittingActuals(false);
+      setIsSavingWastage(false);
     }
   };
 
-  const chartData = useMemo(() => {
-    if (!evalReport) return [];
-    if (chartView === "meal") return evalReport.byMealType;
-    if (chartView === "hall") return evalReport.byHall;
-    return evalReport.byDayType;
-  }, [evalReport, chartView]);
-
   return (
     <div className={styles.forecastContainer}>
-      {forecastError && <div className={styles.alertBannerRed}>{forecastError}</div>}
-      {trainMetricsBanner && (
-        <div
-          style={{
-            padding: "0.75rem 1rem",
-            backgroundColor: "#ecfdf5",
-            border: "1px solid #86efac",
-            borderRadius: "10px",
-            color: "#065f46",
-            fontSize: "0.84rem",
-            fontWeight: 650,
-          }}
-        >
-          ✓ {trainMetricsBanner}
-        </div>
-      )}
+      {errorMsg && <div className={styles.alertBannerRed}>{errorMsg}</div>}
 
-      {/* PANEL 1: STAGE 1-4 FORECAST & KITCHEN PREP GENERATOR */}
-      <section className={styles.panelCard} aria-label="Forecast and Kitchen Prep Generator">
+      {/* 1. WHAT & HOW MUCH TO COOK */}
+      <section className={styles.panelCard} aria-label="What and How Much to Cook">
         <div className={styles.panelHeader}>
-          <div>
-            <span className={styles.panelTag}>DEMAND &amp; DISH PREP PLAN</span>
-            <h2 className={styles.panelTitle}>Generate Headcount Forecast &amp; Kitchen Prep Plan</h2>
-          </div>
-
-          <div style={{ display: "flex", gap: "0.6rem", flexWrap: "wrap" }}>
+          <h2 className={styles.panelTitle}>What &amp; How Much to Cook</h2>
+          <div style={{ display: "flex", gap: "0.55rem", flexWrap: "wrap" }}>
+            {hasCustomPoll && (
+              <button
+                type="button"
+                onClick={handleResetToLivePoll}
+                className={styles.btnDark}
+              >
+                Use Live Student Poll
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => void handleRetrainModel()}
-              disabled={isRetraining}
-              className={styles.btnDark}
-            >
-              {isRetraining ? "Updating Model..." : "⟳ Retrain Forecast"}
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleGenerateForecast()}
-              disabled={isGenerating || !targetDate}
+              onClick={handleManualUpdatePlan}
+              disabled={isLoadingPlan || !targetDate}
               className={styles.btnPrimary}
             >
-              {isGenerating ? "Predicting..." : "⚡ Generate Forecast"}
+              {isLoadingPlan ? "Calculating..." : "Calculate Quantity"}
             </button>
           </div>
         </div>
 
         <div className={styles.controlsGrid}>
           <div className={styles.fieldGroup}>
-            <label className={styles.fieldLabel}>Dining Hall</label>
+            <label className={styles.fieldLabel}>Mess Hall</label>
             <select
               value={hallId}
               onChange={(e) => setHallId(e.target.value)}
               className={styles.fieldSelect}
             >
-              <option value="BH-01-M-1">BH-01-M-1 (Reg: 950)</option>
-              <option value="BH-02-M-1">BH-02-M-1 (Reg: 880)</option>
-              <option value="BH-03-M-1">BH-03-M-1 (Reg: 1050)</option>
-              <option value="BH-04-M-1">BH-04-M-1 (Reg: 810)</option>
-              <option value="BH-10-M-1">BH-10-M-1 (Reg: 1350)</option>
+              {hallOptions.map((h) => (
+                <option key={h.hallId} value={h.hallId}>
+                  {h.name} ({h.registered} students)
+                </option>
+              ))}
             </select>
           </div>
 
           <div className={styles.fieldGroup}>
-            <label className={styles.fieldLabel}>Target Date</label>
+            <label className={styles.fieldLabel}>Date</label>
             <input
               type="date"
               value={targetDate}
@@ -385,20 +411,16 @@ export default function MessManagerForecastPage() {
           </div>
 
           <div className={styles.fieldGroup}>
-            <label className={styles.fieldLabel}>Meal Type</label>
+            <label className={styles.fieldLabel}>Meal</label>
             <select
               value={mealType}
-              onChange={(e) =>
-                setMealType(
-                  e.target.value as "BREAKFAST" | "LUNCH" | "SNACKS" | "DINNER"
-                )
-              }
+              onChange={(e) => setMealType(e.target.value as MealSlot)}
               className={styles.fieldSelect}
             >
-              <option value="BREAKFAST">BREAKFAST</option>
-              <option value="LUNCH">LUNCH</option>
-              <option value="SNACKS">SNACKS</option>
-              <option value="DINNER">DINNER</option>
+              <option value="BREAKFAST">Breakfast</option>
+              <option value="LUNCH">Lunch</option>
+              <option value="SNACKS">Snacks</option>
+              <option value="DINNER">Dinner</option>
             </select>
           </div>
 
@@ -409,11 +431,17 @@ export default function MessManagerForecastPage() {
               onChange={(e) => setDayType(e.target.value)}
               className={styles.fieldSelect}
             >
-              <option value="REGULAR">REGULAR</option>
-              <option value="WEEKEND">WEEKEND</option>
-              <option value="EXAM">EXAM</option>
-              <option value="EVENT">EVENT</option>
-              <option value="HOLIDAY">HOLIDAY</option>
+              <option value="AUTO">
+                Auto from Calendar
+                {cookingPlan?.calendarContext?.calendarDetectedDayType
+                  ? ` (${cookingPlan.calendarContext.calendarDetectedDayType})`
+                  : ""}
+              </option>
+              <option value="REGULAR">Regular Day</option>
+              <option value="WEEKEND">Weekend</option>
+              <option value="EXAM">Exam Day</option>
+              <option value="EVENT">Event</option>
+              <option value="HOLIDAY">Holiday</option>
             </select>
           </div>
 
@@ -424,177 +452,206 @@ export default function MessManagerForecastPage() {
               onChange={(e) => setWeather(e.target.value)}
               className={styles.fieldSelect}
             >
-              <option value="CLEAR">CLEAR</option>
-              <option value="RAINY">RAINY</option>
-              <option value="HOT">HOT</option>
-              <option value="COLD">COLD</option>
+              <option value="CLEAR">Clear</option>
+              <option value="RAINY">Rainy</option>
+              <option value="HOT">Hot</option>
+              <option value="COLD">Cold</option>
             </select>
           </div>
         </div>
 
-        {forecastData && (
-          <>
-            {forecastData.warning && (
-              <div className={styles.warningBanner}>⚠ {forecastData.warning}</div>
-            )}
+        {/* Live Student Poll Counts (Will Come / Not Sure / May Not Come) */}
+        <div className={styles.pollInputsRow}>
+          <div className={styles.fieldGroup}>
+            <label className={styles.fieldLabel}>Registered Students</label>
+            <input
+              type="text"
+              readOnly
+              value={cookingPlan ? cookingPlan.pollSummary.registeredStudents : "—"}
+              className={styles.fieldInput}
+              style={{ backgroundColor: "#f1f5f9", color: "#475569", fontWeight: 700 }}
+            />
+          </div>
 
-            <div style={{ display: "flex", gap: "0.55rem", alignItems: "center", flexWrap: "wrap" }}>
-              <span
-                className={
-                  forecastData.modelSource === "PYTHON_ML" ? styles.pillGreen : styles.pillAmber
-                }
-              >
-                Source: {forecastData.modelSource} ({forecastData.modelBackend})
-              </span>
+          <div className={styles.fieldGroup}>
+            <label className={styles.fieldLabel}>Poll: Will Come</label>
+            <input
+              type="number"
+              min={0}
+              value={pollYes}
+              onChange={(e) => {
+                setHasCustomPoll(true);
+                setPollYes(e.target.value);
+              }}
+              className={styles.fieldInput}
+            />
+          </div>
+
+          <div className={styles.fieldGroup}>
+            <label className={styles.fieldLabel}>Poll: Not Sure</label>
+            <input
+              type="number"
+              min={0}
+              value={pollNotSure}
+              onChange={(e) => {
+                setHasCustomPoll(true);
+                setPollNotSure(e.target.value);
+              }}
+              className={styles.fieldInput}
+            />
+          </div>
+
+          <div className={styles.fieldGroup}>
+            <label className={styles.fieldLabel}>Poll: May Not Come</label>
+            <input
+              type="number"
+              min={0}
+              value={pollNo}
+              onChange={(e) => {
+                setHasCustomPoll(true);
+                setPollNo(e.target.value);
+              }}
+              className={styles.fieldInput}
+            />
+          </div>
+        </div>
+
+        {cookingPlan && (
+          <>
+            <div className={styles.contextTagsRow}>
               <span className={styles.pillGray}>
-                Poll: Yes {forecastData.pollSummary.pollYesCount} • No{" "}
-                {forecastData.pollSummary.pollNoCount} • No Resp{" "}
-                {forecastData.pollSummary.noResponseCount}
+                Calendar Day: {cookingPlan.calendarContext?.dayType || "REGULAR"}
+                {cookingPlan.calendarContext?.eventTitles?.length
+                  ? ` • ${cookingPlan.calendarContext.eventTitles[0]}`
+                  : ""}
               </span>
-              <span className={styles.pillGray}>
-                Learned Show-up Rate: {(forecastData.prediction.learnedShowUpRate * 100).toFixed(1)}%
-              </span>
-              <span className={styles.pillGray}>
-                Menu Popularity Multiplier: {forecastData.prediction.menuPopularityMultiplier}x
-              </span>
+              {cookingPlan.previousContext?.hasPreviousRecord ? (
+                <span className={styles.pillGray}>
+                  Previous on this menu ({cookingPlan.previousContext.previousDate}):{" "}
+                  {cookingPlan.previousContext.previousArrivedStudents} arrived •{" "}
+                  {cookingPlan.previousContext.previousWastageKg} kg wasted
+                </span>
+              ) : (
+                <span className={styles.pillGray}>No previous wastage recorded on this menu</span>
+              )}
             </div>
 
-            <div className={styles.metricsGrid}>
+            <div className={styles.summaryGrid}>
               <div className={styles.metricTile}>
-                <span className={styles.metricLabel}>Poll Estimate (Stage 1)</span>
-                <span className={styles.metricValue}>{forecastData.prediction.pollEstimate}</span>
-                <span className={styles.metricSub}>
-                  {forecastData.pollSummary.pollYesCount} YES ×{" "}
-                  {forecastData.prediction.learnedShowUpRate}
+                <span className={styles.metricLabel}>Registered Students</span>
+                <span className={styles.metricValue}>
+                  {cookingPlan.pollSummary.registeredStudents.toLocaleString("en-IN")}
                 </span>
               </div>
 
               <div className={styles.metricTile}>
-                <span className={styles.metricLabel}>Predicted Headcount (Base Stage 2)</span>
+                <span className={styles.metricLabel}>Expected Students</span>
                 <span className={styles.metricValue}>
-                  {forecastData.prediction.predictedHeadcount}
-                </span>
-                <span className={styles.metricSub}>Saved before upper safety margin</span>
-              </div>
-
-              <div className={styles.metricTile}>
-                <span className={styles.metricLabel}>Uncertainty Margin (90th %ile)</span>
-                <span className={styles.metricValue}>
-                  +{forecastData.prediction.uncertaintyMargin}
-                </span>
-                <span className={styles.metricSub}>
-                  Base 90th: {forecastData.prediction.baseUncertaintyMargin90} × Stage 6 Adj:{" "}
-                  {forecastData.prediction.closedLoopAdjustmentFactor}x
+                  {cookingPlan.prediction.predictedHeadcount.toLocaleString("en-IN")}
                 </span>
               </div>
 
               <div className={`${styles.metricTile} ${styles.metricTileHighlight}`}>
                 <span className={styles.metricLabel} style={{ color: "#c2410c" }}>
-                  Headcount To Cook For
+                  Prepare Food For
                 </span>
                 <span className={styles.metricValue} style={{ color: "#ea580c" }}>
-                  {forecastData.prediction.headcountToCookFor}
-                </span>
-                <span className={styles.metricSub}>
-                  Out of {forecastData.pollSummary.registeredStudents} registered
+                  {cookingPlan.prediction.headcountToCookFor.toLocaleString("en-IN")} students
                 </span>
               </div>
             </div>
 
-            <div>
-              <h3 style={{ fontSize: "0.92rem", margin: "0 0 0.65rem 0", color: "#0f172a" }}>
-                Per-Dish Kitchen Prep Plan
-              </h3>
-              <div className={styles.tableWrapper}>
-                <table className={styles.dataTable}>
-                  <thead>
-                    <tr>
-                      <th>Dish Name (From Menu)</th>
-                      <th>Avg Qty / Head</th>
-                      <th>Safety Buffer</th>
-                      <th>Predicted Food To Prep</th>
-                      <th>Avg Plate Waste</th>
-                      <th>Rolling Taste Signal</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {forecastData.prediction.dishPrepPlans.map((plan) => (
+            <div className={styles.tableWrapper}>
+              <table className={styles.dataTable}>
+                <thead>
+                  <tr>
+                    <th>Dish to Cook</th>
+                    <th>Quantity to Prepare</th>
+                    <th>Per Student</th>
+                    <th>Popularity</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {cookingPlan.prediction.dishPrepPlans.map((plan) => {
+                    const popLabel =
+                      plan.popularity ||
+                      (plan.tasteSignal === "LIKED"
+                        ? "Popular"
+                        : plan.tasteSignal === "DISLIKED"
+                        ? "Less Popular"
+                        : "Regular");
+                    const grams =
+                      plan.perStudentGrams ?? Math.round(plan.foodQuantityPerHeadKg * 1000);
+                    return (
                       <tr key={plan.dishName}>
                         <td>
                           <strong>{plan.dishName}</strong>
                         </td>
-                        <td>{plan.foodQuantityPerHeadKg.toFixed(4)} kg</td>
-                        <td>{((plan.safetyBufferRatio - 1) * 100).toFixed(0)}%</td>
                         <td>
-                          <strong style={{ color: "#ea580c", fontSize: "0.95rem" }}>
+                          <strong style={{ color: "#ea580c", fontSize: "1rem" }}>
                             {plan.predictedFoodKg} kg
                           </strong>
                         </td>
-                        <td>{plan.avgPlateWastePct.toFixed(1)}%</td>
+                        <td>{grams} g</td>
                         <td>
                           <span
                             className={
-                              plan.tasteSignal === "LIKED"
+                              popLabel === "Popular"
                                 ? styles.pillGreen
-                                : plan.tasteSignal === "DISLIKED"
-                                ? styles.pillRed
+                                : popLabel === "Less Popular"
+                                ? styles.pillAmber
                                 : styles.pillGray
                             }
                           >
-                            {plan.tasteSignal}
+                            {popLabel}
                           </span>
                         </td>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           </>
         )}
       </section>
 
-      {/* PANEL 2: POST-MEAL GATE SCAN & KITCHEN ENTRY */}
-      <section className={styles.panelCard} aria-label="Post-Meal Actuals Entry">
+      {/* 2. ENTER FOOD WASTAGE */}
+      <section className={styles.panelCard} aria-label="Enter Food Wastage">
         <div className={styles.panelHeader}>
-          <div>
-            <span className={styles.panelTag}>POST-MEAL ACTUALS ENTRY</span>
-            <h2 className={styles.panelTitle}>
-              Log Post-Meal Gate Scan &amp; Kitchen Actuals ({mealType})
-            </h2>
-          </div>
-          {actualsSuccessMsg && <span className={styles.pillGreen}>✓ {actualsSuccessMsg}</span>}
+          <h2 className={styles.panelTitle}>
+            Enter Food Wastage ({MEAL_LABELS[mealType]})
+          </h2>
+          {savedNotice && <span className={styles.pillGreen}>✓ {savedNotice}</span>}
         </div>
 
-        <form onSubmit={handleSubmitKitchenActuals} style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+        <form
+          onSubmit={handleSaveFoodWastage}
+          style={{ display: "flex", flexDirection: "column", gap: "1rem" }}
+        >
           <div style={{ display: "flex", alignItems: "flex-end", gap: "1rem", flexWrap: "wrap" }}>
-            <div className={styles.fieldGroup} style={{ minWidth: "240px" }}>
-              <label className={styles.fieldLabel}>Actual Gate Scan Headcount (QR Scans)</label>
+            <div className={styles.fieldGroup} style={{ minWidth: "220px" }}>
+              <label className={styles.fieldLabel}>Students Who Arrived</label>
               <input
                 type="number"
                 min={1}
-                value={actualGateCount}
-                onChange={(e) => setActualGateCount(Number(e.target.value) || 0)}
+                value={studentsAte}
+                onChange={(e) => setStudentsAte(Number(e.target.value) || 0)}
                 className={styles.fieldInput}
               />
             </div>
+
             <button
               type="button"
               onClick={() =>
-                setActualDishDrafts((prev) => [
+                setWastageRows((prev) => [
                   ...prev,
-                  {
-                    dishName: "New Dish Item",
-                    foodMadeKg: 50,
-                    kitchenSurplusKg: 2,
-                    shortageKg: 0,
-                    plateWasteKg: 4,
-                  },
+                  { dishName: "", foodMadeKg: 50, kitchenSurplusKg: 0, plateWasteKg: 0 },
                 ])
               }
               className={styles.btnDark}
             >
-              + Add Dish Row
+              + Add Dish
             </button>
           </div>
 
@@ -603,25 +660,25 @@ export default function MessManagerForecastPage() {
               <thead>
                 <tr>
                   <th>Dish Name</th>
-                  <th>Food Made (kg)</th>
-                  <th>Kitchen Surplus (kg)</th>
-                  <th>Shortage (kg)</th>
+                  <th>Food Prepared (kg)</th>
+                  <th>Unserved Extra (kg)</th>
                   <th>Plate Waste (kg)</th>
-                  <th>Computed Served / Consumed</th>
+                  <th>Total Wasted</th>
+                  <th aria-label="Remove row" />
                 </tr>
               </thead>
               <tbody>
-                {actualDishDrafts.map((row, idx) => {
-                  const served = Math.max(0, row.foodMadeKg - row.kitchenSurplusKg);
-                  const consumed = Math.max(0, served - row.plateWasteKg);
+                {wastageRows.map((row, idx) => {
+                  const totalWasted = (row.kitchenSurplusKg || 0) + (row.plateWasteKg || 0);
                   return (
-                    <tr key={`${row.dishName}-${idx}`}>
+                    <tr key={`waste-row-${idx}`}>
                       <td>
                         <input
                           type="text"
+                          placeholder="Dish name"
                           value={row.dishName}
                           onChange={(e) =>
-                            setActualDishDrafts((prev) =>
+                            setWastageRows((prev) =>
                               prev.map((r, i) => (i === idx ? { ...r, dishName: e.target.value } : r))
                             )
                           }
@@ -635,7 +692,7 @@ export default function MessManagerForecastPage() {
                           min={0}
                           value={row.foodMadeKg}
                           onChange={(e) =>
-                            setActualDishDrafts((prev) =>
+                            setWastageRows((prev) =>
                               prev.map((r, i) =>
                                 i === idx ? { ...r, foodMadeKg: Number(e.target.value) || 0 } : r
                               )
@@ -651,7 +708,7 @@ export default function MessManagerForecastPage() {
                           min={0}
                           value={row.kitchenSurplusKg}
                           onChange={(e) =>
-                            setActualDishDrafts((prev) =>
+                            setWastageRows((prev) =>
                               prev.map((r, i) =>
                                 i === idx
                                   ? { ...r, kitchenSurplusKg: Number(e.target.value) || 0 }
@@ -667,25 +724,9 @@ export default function MessManagerForecastPage() {
                           type="number"
                           step="0.5"
                           min={0}
-                          value={row.shortageKg}
-                          onChange={(e) =>
-                            setActualDishDrafts((prev) =>
-                              prev.map((r, i) =>
-                                i === idx ? { ...r, shortageKg: Number(e.target.value) || 0 } : r
-                              )
-                            )
-                          }
-                          className={styles.fieldInput}
-                        />
-                      </td>
-                      <td>
-                        <input
-                          type="number"
-                          step="0.5"
-                          min={0}
                           value={row.plateWasteKg}
                           onChange={(e) =>
-                            setActualDishDrafts((prev) =>
+                            setWastageRows((prev) =>
                               prev.map((r, i) =>
                                 i === idx ? { ...r, plateWasteKg: Number(e.target.value) || 0 } : r
                               )
@@ -694,10 +735,22 @@ export default function MessManagerForecastPage() {
                           className={styles.fieldInput}
                         />
                       </td>
-                      <td style={{ fontSize: "0.8rem", color: "#475569" }}>
-                        Served: <strong>{served.toFixed(1)}kg</strong>
-                        <br />
-                        Consumed: <strong>{consumed.toFixed(1)}kg</strong>
+                      <td>
+                        <strong>{totalWasted.toFixed(1)} kg</strong>
+                      </td>
+                      <td>
+                        {wastageRows.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setWastageRows((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className={styles.removeRowBtn}
+                            title="Remove dish"
+                          >
+                            ×
+                          </button>
+                        )}
                       </td>
                     </tr>
                   );
@@ -707,261 +760,12 @@ export default function MessManagerForecastPage() {
           </div>
 
           <div style={{ display: "flex", justifyContent: "flex-end" }}>
-            <button type="submit" disabled={isSubmittingActuals} className={styles.btnPrimary}>
-              {isSubmittingActuals
-                ? "Saving Actuals..."
-                : "Save Actuals to History"}
+            <button type="submit" disabled={isSavingWastage} className={styles.btnPrimary}>
+              {isSavingWastage ? "Saving..." : "Save Food Wastage"}
             </button>
           </div>
         </form>
       </section>
-
-      {/* PANEL 3: FORECAST ACCURACY & MAPE ANALYTICS */}
-      {evalReport && (
-        <section className={styles.panelCard} aria-label="Forecast Accuracy MAPE Analytics">
-          <div className={styles.panelHeader}>
-            <div>
-              <span className={styles.panelTag}>PREDICTED VS ACTUAL SCANS</span>
-              <h2 className={styles.panelTitle}>Forecast Accuracy (MAPE) &amp; Worst 5 Meals Audit</h2>
-            </div>
-            <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
-              <span className={styles.pillGray}>
-                {evalReport.totalRecordsEvaluated} meals evaluated
-              </span>
-              <div className={styles.tabGroup}>
-                <button
-                  type="button"
-                  onClick={() => setChartView("meal")}
-                  className={`${styles.tabBtn} ${chartView === "meal" ? styles.tabBtnActive : ""}`}
-                >
-                  Meal Type
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setChartView("hall")}
-                  className={`${styles.tabBtn} ${chartView === "hall" ? styles.tabBtnActive : ""}`}
-                >
-                  Dining Hall
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setChartView("dayType")}
-                  className={`${styles.tabBtn} ${chartView === "dayType" ? styles.tabBtnActive : ""}`}
-                >
-                  Day Type
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div className={styles.metricsGrid}>
-            <div className={`${styles.metricTile} ${styles.metricTileHighlight}`}>
-              <span className={styles.metricLabel}>Overall Historical MAPE</span>
-              <span className={styles.metricValue}>{evalReport.overallMapePct}%</span>
-              <span className={styles.metricSub}>Base prediction vs Gate Scan</span>
-            </div>
-            <div className={styles.metricTile}>
-              <span className={styles.metricLabel}>Over-Count Bias (Pred &gt; Act)</span>
-              <span className={styles.metricValue}>{evalReport.overPredictedPct}%</span>
-              <span className={styles.metricSub}>Meals over-predicted</span>
-            </div>
-            <div className={styles.metricTile}>
-              <span className={styles.metricLabel}>Under-Count Bias (Act &gt; Pred)</span>
-              <span className={styles.metricValue}>{evalReport.underPredictedPct}%</span>
-              <span className={styles.metricSub}>Meals under-predicted</span>
-            </div>
-            <div className={styles.metricTile}>
-              <span className={styles.metricLabel}>Mean Signed Error</span>
-              <span className={styles.metricValue}>
-                {evalReport.meanSignedError > 0 ? `+${evalReport.meanSignedError}` : evalReport.meanSignedError}
-              </span>
-              <span className={styles.metricSub}>Average (Actual − Predicted) heads</span>
-            </div>
-          </div>
-
-          <div className={styles.twoColGrid}>
-            {/* Recharts Bar Chart */}
-            <div style={{ minHeight: "280px", border: "1px solid #e2e8f0", borderRadius: "12px", padding: "1rem" }}>
-              <h3 style={{ fontSize: "0.9rem", margin: "0 0 0.75rem 0", color: "#0f172a" }}>
-                MAPE (%) Breakdown
-              </h3>
-              <div style={{ width: "100%", height: "235px" }}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={chartData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                    <XAxis dataKey="group" tick={{ fontSize: 11 }} />
-                    <YAxis unit="%" tick={{ fontSize: 11 }} />
-                    <Tooltip />
-                    <Legend />
-                    <Bar dataKey="mapePct" name="MAPE %" fill="#f36f21" radius={[6, 6, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-
-            {/* Worst 5 Meals Table */}
-            <div>
-              <h3 style={{ fontSize: "0.9rem", margin: "0 0 0.65rem 0", color: "#0f172a" }}>
-                Worst 5 Meals (Highest % Forecast Error)
-              </h3>
-              <div className={styles.tableWrapper}>
-                <table className={styles.dataTable}>
-                  <thead>
-                    <tr>
-                      <th>Date / Hall</th>
-                      <th>Meal</th>
-                      <th>Pred → Act</th>
-                      <th>% Error</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {evalReport.worst5Meals.map((w, i) => (
-                      <tr key={`${w.scheduleDate}-${w.hallId}-${w.mealType}-${i}`}>
-                        <td>
-                          <strong>{w.scheduleDate}</strong>
-                          <div style={{ fontSize: "0.74rem", color: "#64748b" }}>
-                            {w.hallId} ({w.dayType})
-                          </div>
-                        </td>
-                        <td>{w.mealType}</td>
-                        <td>
-                          {w.predictedHeadcount} → <strong>{w.actualGateScanHeadcount}</strong>
-                          <div style={{ fontSize: "0.73rem", color: w.forecastError > 0 ? "#b91c1c" : "#b45309" }}>
-                            Δ {w.forecastError > 0 ? `+${w.forecastError}` : w.forecastError}
-                          </div>
-                        </td>
-                        <td>
-                          <span className={styles.pillRed}>{w.absPctError}%</span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* PANEL 4: STAGE 6 WASTE ANALYSIS, PORTION CHECK & TASTE SIGNALS */}
-      {evalReport && (
-        <section className={styles.panelCard} aria-label="Waste Analysis and Taste Signals">
-          <div className={styles.panelHeader}>
-            <div>
-              <span className={styles.panelTag}>WASTE &amp; TASTE ANALYSIS</span>
-              <h2 className={styles.panelTitle}>
-                Per-Dish Waste Analysis, Portion Check &amp; Rolling Taste Signals
-              </h2>
-            </div>
-          </div>
-
-          {evalReport.alerts.length > 0 && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-              {evalReport.alerts.slice(0, 6).map((alert, idx) => (
-                <div key={idx} className={styles.alertBannerRed}>
-                  ⚠ {alert}
-                </div>
-              ))}
-            </div>
-          )}
-
-          <div>
-            <h3 style={{ fontSize: "0.9rem", margin: "0 0 0.65rem 0", color: "#0f172a" }}>
-              Rolling 5–6 Meal Dish Taste Signals
-            </h3>
-            <div className={styles.tasteGrid}>
-              {evalReport.tasteSignals.map((ts) => (
-                <div key={ts.dishName} className={styles.tasteChipCard}>
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: "0.84rem", color: "#0f172a" }}>
-                      {ts.dishName}
-                    </div>
-                    <div style={{ fontSize: "0.73rem", color: "#64748b" }}>
-                      Waste: {ts.rollingPlateWastePct}% ({ts.mealsEvaluated} meals)
-                    </div>
-                  </div>
-                  <span
-                    className={
-                      ts.tasteSignal === "LIKED"
-                        ? styles.pillGreen
-                        : ts.tasteSignal === "DISLIKED"
-                        ? styles.pillRed
-                        : styles.pillGray
-                    }
-                  >
-                    {ts.tasteSignal}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <h3 style={{ fontSize: "0.9rem", margin: "0 0 0.65rem 0", color: "#0f172a" }}>
-              Recent Dish Waste &amp; Portion Checks
-            </h3>
-            <div className={styles.tableWrapper}>
-              <table className={styles.dataTable}>
-                <thead>
-                  <tr>
-                    <th>Dish / Date</th>
-                    <th>Made / Served / Consumed</th>
-                    <th>Excess or Shortage</th>
-                    <th>Portion Check (vs Normal)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {evalReport.recentWasteEntries.slice(0, 12).map((row, idx) => (
-                    <tr key={`${row.scheduleDate}-${row.dishName}-${idx}`}>
-                      <td>
-                        <strong>{row.dishName}</strong>
-                        <div style={{ fontSize: "0.74rem", color: "#64748b" }}>
-                          {row.scheduleDate} • {row.hallId} • {row.mealType}
-                        </div>
-                      </td>
-                      <td style={{ fontSize: "0.81rem" }}>
-                        Made: <strong>{row.foodMadeKg}</strong> | Served:{" "}
-                        <strong>{row.foodServedKg}</strong> | Consumed:{" "}
-                        <strong>{row.foodConsumedKg} kg</strong>
-                      </td>
-                      <td>
-                        <span
-                          className={
-                            row.excessOrShortageStatus === "EXCESS"
-                              ? styles.pillAmber
-                              : row.excessOrShortageStatus === "SHORTAGE"
-                              ? styles.pillRed
-                              : styles.pillGreen
-                          }
-                        >
-                          {row.excessOrShortageStatus} (
-                          {row.excessOrShortageKg > 0
-                            ? `+${row.excessOrShortageKg}`
-                            : row.excessOrShortageKg}{" "}
-                          kg)
-                        </span>
-                      </td>
-                      <td>
-                        <span
-                          className={
-                            row.portionStatus === "NORMAL" ? styles.pillGray : styles.pillAmber
-                          }
-                        >
-                          {row.portionStatus} ({row.portionDeviationPct > 0 ? "+" : ""}
-                          {row.portionDeviationPct}%)
-                        </span>
-                        <div style={{ fontSize: "0.72rem", color: "#64748b", marginTop: "0.2rem" }}>
-                          {row.servedPerHeadKg} vs norm {row.normPerHeadKg} kg/head
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </section>
-      )}
     </div>
   );
 }

@@ -1,11 +1,12 @@
 import { Request, Response } from 'express';
-import { resolveDayTypeForMl } from '../services/calendarStore';
+import { resolveCalendarContextForMl, resolveDayTypeForMl } from '../services/calendarStore';
 import { saveStudentAttendanceScan } from '../services/attendanceStore';
 import { realtimeBus } from '../services/realtimeBus';
-import { mlClient } from '../services/mlClient';
 import {
   exportHistoryForMl,
+  getHallInfo,
   getPollSummary as fetchPollSummary,
+  getPreviousMenuContext,
   getStudentPollsForStudent,
   normalizeHallId,
   normalizeMealType,
@@ -14,165 +15,33 @@ import {
   saveKitchenEntries,
   upsertStudentPoll,
 } from '../services/historyStore';
+import { getNvidiaApiKey, predictCookingPlanWithLlm } from '../services/llmForecastService';
+import { DayType } from '../models/DemandForecast';
 
 const DEFAULT_DISHES_BY_MEAL: Record<string, string[]> = {
   BREAKFAST: ['Aloo Prantha', 'Idli with Sambhar', 'Poha'],
   LUNCH: ['Dal Makhani', 'Jeera Rice', 'Roti', 'Boondi Raita'],
-  SNACKS: ['Poha', 'Idli with Sambhar'],
+  SNACKS: ['Samosa', 'Masala Chai'],
   DINNER: ['Paneer Butter Masala', 'Yellow Moong Dal', 'Roti', 'Gulab Jamun'],
 };
 
-function computeLocalFallbackEvaluation(mealHistory: any[], dishHistory: any[]) {
-  const scored = mealHistory.filter(
-    (m) => typeof m.predictedHeadcount === 'number' && m.actualGateScanHeadcount > 0
-  );
-  const errors = scored.map((m) => {
-    const err = m.actualGateScanHeadcount - m.predictedHeadcount;
-    const pct = (Math.abs(err) / Math.max(1, m.actualGateScanHeadcount)) * 100;
-    return { ...m, forecastError: err, absPctError: Number(pct.toFixed(2)) };
-  });
-  const count = Math.max(1, errors.length);
-  const overallMapePct = Number(
-    (errors.reduce((s, e) => s + e.absPctError, 0) / count).toFixed(2)
-  );
-  const overPredictedPct = Number(
-    ((errors.filter((e) => e.forecastError < 0).length / count) * 100).toFixed(1)
-  );
-  const underPredictedPct = Number(
-    ((errors.filter((e) => e.forecastError > 0).length / count) * 100).toFixed(1)
-  );
-  const meanSignedError = Number(
-    (errors.reduce((s, e) => s + e.forecastError, 0) / count).toFixed(2)
-  );
-
-  const groupBy = (key: string) => {
-    const map = new Map<string, typeof errors>();
-    for (const row of errors) {
-      const k = String(row[key] || 'UNKNOWN');
-      const arr = map.get(k) || [];
-      arr.push(row);
-      map.set(k, arr);
-    }
-    return Array.from(map.entries()).map(([group, grp]) => ({
-      group,
-      count: grp.length,
-      mapePct: Number((grp.reduce((s, e) => s + e.absPctError, 0) / grp.length).toFixed(2)),
-      meanSignedError: Number(
-        (grp.reduce((s, e) => s + e.forecastError, 0) / grp.length).toFixed(2)
-      ),
-      overPredictedPct: Number(
-        ((grp.filter((e) => e.forecastError < 0).length / grp.length) * 100).toFixed(1)
-      ),
-      underPredictedPct: Number(
-        ((grp.filter((e) => e.forecastError > 0).length / grp.length) * 100).toFixed(1)
-      ),
-    }));
-  };
-
-  const worst5Meals = [...errors]
-    .sort((a, b) => b.absPctError - a.absPctError)
-    .slice(0, 5)
-    .map((r) => ({
-      scheduleDate: r.scheduleDate,
-      hallId: r.hallId,
-      mealType: r.mealType,
-      dayType: r.dayType,
-      predictedHeadcount: r.predictedHeadcount,
-      actualGateScanHeadcount: r.actualGateScanHeadcount,
-      forecastError: r.forecastError,
-      absPctError: r.absPctError,
-    }));
-
-  // Rolling 6-meal dish taste signals
-  const byDish = new Map<string, any[]>();
-  for (const d of dishHistory) {
-    const arr = byDish.get(d.dishName) || [];
-    arr.push(d);
-    byDish.set(d.dishName, arr);
-  }
-  const alerts: string[] = [];
-  const tasteSignals = Array.from(byDish.entries()).map(([dishName, rows]) => {
-    const recent = rows.slice(-6);
-    const served = recent.reduce((s, r) => s + Math.max(0.01, r.foodMadeKg - r.kitchenSurplusKg), 0);
-    const waste = recent.reduce((s, r) => s + r.plateWasteKg, 0);
-    const pct = Number(((waste / Math.max(0.01, served)) * 100).toFixed(2));
-    const signal = pct >= 18 ? 'DISLIKED' : pct <= 9 ? 'LIKED' : 'NEUTRAL';
-    const alert =
-      signal === 'DISLIKED'
-        ? `Taste Alert: '${dishName}' averaged ${pct}% plate waste over last ${recent.length} meals (DISLIKED).`
-        : null;
-    if (alert) alerts.push(alert);
-    return {
-      dishName,
-      mealsEvaluated: recent.length,
-      rollingPlateWastePct: pct,
-      tasteSignal: signal,
-      alert,
-    };
-  });
-
-  const recentWasteEntries = [...dishHistory]
-    .slice(-20)
-    .reverse()
-    .map((d) => {
-      const foodServedKg = Number(Math.max(0, d.foodMadeKg - d.kitchenSurplusKg).toFixed(2));
-      const foodConsumedKg = Number(Math.max(0, foodServedKg - d.plateWasteKg).toFixed(2));
-      const servedPerHeadKg = Number((foodServedKg / Math.max(1, d.actualHeadcount)).toFixed(4));
-      return {
-        dishName: d.dishName,
-        hallId: d.hallId,
-        scheduleDate: d.scheduleDate,
-        mealType: d.mealType,
-        foodMadeKg: d.foodMadeKg,
-        foodServedKg,
-        foodConsumedKg,
-        predictedNeededKg: d.predictedNeededKg ?? foodServedKg,
-        excessOrShortageStatus:
-          d.shortageKg > 0 ? 'SHORTAGE' : d.kitchenSurplusKg > 3 ? 'EXCESS' : 'BALANCED',
-        excessOrShortageKg: Number((d.kitchenSurplusKg - d.shortageKg).toFixed(2)),
-        servedPerHeadKg,
-        normPerHeadKg: 0.15,
-        portionStatus: 'NORMAL',
-        portionDeviationPct: 0,
-      };
-    });
-
-  return {
-    overallMapePct,
-    overPredictedPct,
-    underPredictedPct,
-    meanSignedError,
-    byMealType: groupBy('mealType'),
-    byHall: groupBy('hallId'),
-    byDayType: groupBy('dayType'),
-    worst5Meals,
-    recentWasteEntries,
-    tasteSignals,
-    alerts,
-  };
-}
-
 export const getMlHealth = async (_req: Request, res: Response) => {
-  try {
-    const ml = await mlClient.health();
-    return res.json({ success: true, online: true, ...ml });
-  } catch (err: unknown) {
-    return res.json({
-      success: true,
-      online: false,
-      modelTrained: false,
-      error: err instanceof Error ? err.message : 'Python ML service unreachable',
-    });
-  }
+  const hasKey = Boolean(getNvidiaApiKey());
+  return res.json({
+    success: true,
+    online: true,
+    modelTrained: hasKey,
+    provider: hasKey ? 'NVIDIA LLM' : 'Proportional Calculator',
+  });
 };
 
 export const postStudentPoll = async (req: Request, res: Response) => {
   try {
     const { studentId, hallId = 'BH-01-M-1', targetDate, mealType, choice } = req.body;
-    if (!studentId || !targetDate || !mealType || !['YES', 'NO'].includes(choice)) {
+    if (!studentId || !targetDate || !mealType || !['YES', 'NOT_SURE', 'NO'].includes(choice)) {
       return res.status(400).json({
         success: false,
-        message: 'studentId, targetDate, mealType, and choice (YES|NO) are required.',
+        message: 'studentId, targetDate, mealType, and choice (YES|NOT_SURE|NO) are required.',
       });
     }
     const saved = await upsertStudentPoll({
@@ -183,6 +52,7 @@ export const postStudentPoll = async (req: Request, res: Response) => {
       choice,
     });
     const summary = await fetchPollSummary(hallId, targetDate, mealType);
+    realtimeBus.broadcast('polls', 'created', { hallId: String(hallId), targetDate: String(targetDate) });
     return res.status(200).json({ success: true, vote: saved, summary });
   } catch (err: unknown) {
     const typedErr = err as Error & { statusCode?: number; existingVote?: unknown };
@@ -210,11 +80,11 @@ export const getPollSummary = async (req: Request, res: Response) => {
     const studentId = req.query.studentId ? String(req.query.studentId) : undefined;
 
     const summary = await fetchPollSummary(hallId, targetDate, mealType);
-    let myVotes: Record<string, 'YES' | 'NO'> = {};
+    let myVotes: Record<string, 'YES' | 'NOT_SURE' | 'NO'> = {};
     if (studentId) {
       const votes = await getStudentPollsForStudent(studentId, hallId, targetDate);
       for (const v of votes) {
-        myVotes[v.mealType] = v.choice;
+        myVotes[v.mealType] = v.choice as 'YES' | 'NOT_SURE' | 'NO';
       }
     }
     return res.status(200).json({ success: true, data: summary, myVotes });
@@ -299,7 +169,7 @@ export const postAttendanceScan = async (req: Request, res: Response) => {
 
     return res.status(200).json({
       success: true,
-      message: 'Gate scan headcount recorded and forecast error metrics updated.',
+      message: 'Gate scan headcount recorded.',
       data: updatedForecast,
     });
   } catch (err: unknown) {
@@ -324,7 +194,7 @@ export const postKitchenEntry = async (req: Request, res: Response) => {
     if (!Array.isArray(entries) || entries.length === 0) {
       return res.status(400).json({
         success: false,
-        message: 'entries array with per-dish kitchen metrics is required.',
+        message: 'entries array with per-dish wastage metrics is required.',
       });
     }
 
@@ -344,58 +214,18 @@ export const postKitchenEntry = async (req: Request, res: Response) => {
       actualHeadcount: actualHeadcount ? Number(actualHeadcount) : undefined,
       entries: parsedEntries,
     });
-
-    // Run Stage 6 evaluation via Python ML if online
-    const history = await exportHistoryForMl();
-    let stage6Evaluation: any = null;
-    let evaluatorSource: 'PYTHON_ML' | 'FALLBACK_LOCAL' = 'PYTHON_ML';
-    try {
-      stage6Evaluation = await mlClient.evaluate({
-        mealHistory: history.mealHistory,
-        dishHistory: history.dishHistory,
-        rollingWindowMeals: 6,
-      });
-    } catch {
-      evaluatorSource = 'FALLBACK_LOCAL';
-      stage6Evaluation = computeLocalFallbackEvaluation(
-        history.mealHistory,
-        history.dishHistory
-      );
-    }
+    realtimeBus.broadcast('waste', 'created', { hallId: String(hallId), date: dateKey });
+    realtimeBus.broadcast('forecasts', 'updated', { hallId: String(hallId), date: dateKey });
 
     return res.status(200).json({
       success: true,
-      message: 'Kitchen actuals saved and Stage 6 waste/taste signals updated.',
+      message: 'Food wastage saved to history.',
       savedLogs,
-      evaluatorSource,
-      analysis: stage6Evaluation,
     });
   } catch (err: unknown) {
     return res.status(500).json({
       success: false,
-      message: err instanceof Error ? err.message : 'Failed to save kitchen entry',
-    });
-  }
-};
-
-export const postRetrainModel = async (_req: Request, res: Response) => {
-  try {
-    const history = await exportHistoryForMl();
-    const trainResp = await mlClient.train({
-      mealHistory: history.mealHistory,
-      dishHistory: history.dishHistory,
-    });
-    return res.status(200).json({
-      success: true,
-      storageSource: history.storageSource,
-      ...trainResp,
-    });
-  } catch (err: unknown) {
-    return res.status(502).json({
-      success: false,
-      message: `Failed to train Python ML model: ${
-        err instanceof Error ? err.message : 'ML service unreachable'
-      }`,
+      message: err instanceof Error ? err.message : 'Failed to save food wastage',
     });
   }
 };
@@ -409,124 +239,88 @@ export const postGenerateForecast = async (req: Request, res: Response) => {
       dayType: rawDayType = 'AUTO',
       weather = 'CLEAR',
       dishes,
+      pollOverride,
     } = req.body;
-    const resolvedDateKey =
-      typeof scheduleDate === 'string' && scheduleDate.trim()
-        ? scheduleDate.trim().slice(0, 10)
-        : new Date().toISOString().slice(0, 10);
-    const calendarDayType = await resolveDayTypeForMl(resolvedDateKey, String(hallId || ''));
-    const dayType =
-      !rawDayType ||
-      rawDayType === 'AUTO' ||
-      (rawDayType === 'REGULAR' && calendarDayType !== 'REGULAR')
-        ? calendarDayType
-        : rawDayType;
 
     const normHall = normalizeHallId(hallId);
     const normMeal = normalizeMealType(mealType);
-    const dateKey = String(scheduleDate || new Date().toISOString().split('T')[0]);
-
-    const [pollSummary, history] = await Promise.all([
-      fetchPollSummary(normHall, dateKey, normMeal),
-      exportHistoryForMl(),
-    ]);
+    const dateKey =
+      typeof scheduleDate === 'string' && scheduleDate.trim()
+        ? scheduleDate.trim().slice(0, 10)
+        : new Date().toISOString().slice(0, 10);
 
     const rawDishNames: string[] =
       Array.isArray(dishes) && dishes.length > 0
         ? dishes.map((d: any) => (typeof d === 'string' ? d : String(d.dishName)))
         : DEFAULT_DISHES_BY_MEAL[normMeal] || DEFAULT_DISHES_BY_MEAL.LUNCH;
 
-    const mlDishInputs = rawDishNames.map((dishName) => ({
-      dishName,
-      historicalRatings: history.dishRatingMap[dishName] || [],
-      safetyBufferRatio: 1.08,
-    }));
+    const [calendarCtx, dbPollSummary, prevContext, hallInfo] = await Promise.all([
+      resolveCalendarContextForMl(dateKey, normHall),
+      fetchPollSummary(normHall, dateKey, normMeal),
+      getPreviousMenuContext({
+        hallId: normHall,
+        mealType: normMeal,
+        targetDate: dateKey,
+        dishes: rawDishNames,
+      }),
+      getHallInfo(normHall),
+    ]);
 
-    const mlRequestPayload = {
+    const dayType: DayType =
+      !rawDayType || rawDayType === 'AUTO'
+        ? calendarCtx.dayType
+        : (String(rawDayType).toUpperCase() as DayType);
+
+    const useOverride =
+      pollOverride &&
+      typeof pollOverride === 'object' &&
+      (pollOverride.pollYesCount !== undefined ||
+        pollOverride.pollNotSureCount !== undefined ||
+        pollOverride.pollNoCount !== undefined);
+
+    const registeredStudents = Math.max(1, dbPollSummary.registeredStudents || hallInfo.registered);
+    const willComeCount = useOverride
+      ? Math.max(0, Math.min(registeredStudents, Math.round(Number(pollOverride.pollYesCount) || 0)))
+      : dbPollSummary.pollYesCount;
+    const notSureCount = useOverride
+      ? Math.max(0, Math.min(registeredStudents - willComeCount, Math.round(Number(pollOverride.pollNotSureCount) || 0)))
+      : dbPollSummary.pollNotSureCount;
+    const mayNotComeCount = useOverride
+      ? Math.max(
+          0,
+          Math.min(
+            registeredStudents - willComeCount - notSureCount,
+            Math.round(Number(pollOverride.pollNoCount) || 0)
+          )
+        )
+      : dbPollSummary.pollNoCount;
+    const noResponseCount = Math.max(
+      0,
+      registeredStudents - willComeCount - notSureCount - mayNotComeCount
+    );
+
+    const llmResult = await predictCookingPlanWithLlm({
       hallId: normHall,
+      hallName: hallInfo.name,
       scheduleDate: dateKey,
       mealType: normMeal,
-      dayType: String(dayType).toUpperCase(),
+      dayType,
+      calendarEvents: calendarCtx.eventTitles,
       weather: String(weather).toUpperCase(),
-      registeredStudents: pollSummary.registeredStudents,
-      pollYesCount: pollSummary.pollYesCount,
-      pollNoCount: pollSummary.pollNoCount,
-      noResponseCount: pollSummary.noResponseCount,
-      dishes: mlDishInputs,
-      recentDishLogs: history.dishHistory.slice(-60),
-    };
+      registeredStudents,
+      willComeCount,
+      notSureCount,
+      mayNotComeCount,
+      noResponseCount,
+      dishes: rawDishNames,
+      hasPreviousRecord: prevContext.hasPreviousRecord,
+      previousDate: prevContext.previousDate,
+      previousWastageKg: prevContext.previousWastageKg,
+      previousArrivedStudents: prevContext.previousArrivedStudents,
+      previousDishBreakdown: prevContext.previousDishBreakdown,
+    });
 
-    let modelSource: 'PYTHON_ML' | 'FALLBACK_LOCAL' = 'PYTHON_ML';
-    let warning: string | null = null;
-    let predictionResult: any = null;
-
-    try {
-      try {
-        predictionResult = await mlClient.predict(mlRequestPayload);
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : '';
-        // Auto-train on initial cold start if model artifact does not exist yet (409)
-        if (msg.includes('409') || msg.includes('not found')) {
-          await mlClient.train({
-            mealHistory: history.mealHistory,
-            dishHistory: history.dishHistory,
-          });
-          predictionResult = await mlClient.predict(mlRequestPayload);
-        } else {
-          throw err;
-        }
-      }
-    } catch (err: unknown) {
-      modelSource = 'FALLBACK_LOCAL';
-      warning = `Python ML microservice unavailable (${
-        err instanceof Error ? err.message : 'offline'
-      }). Using deterministic local fallback calculation.`;
-
-      const learnedShowUpRate = 0.92;
-      const pollEstimate = Number((pollSummary.pollYesCount * learnedShowUpRate).toFixed(2));
-      const predictedHeadcount = Math.min(
-        pollSummary.registeredStudents,
-        Math.round(pollEstimate + pollSummary.noResponseCount * 0.22)
-      );
-      const uncertaintyMargin = Math.ceil(pollSummary.registeredStudents * 0.04);
-      const headcountToCookFor = Math.min(
-        pollSummary.registeredStudents,
-        predictedHeadcount + uncertaintyMargin
-      );
-
-      predictionResult = {
-        hallId: normHall,
-        scheduleDate: dateKey,
-        mealType: normMeal,
-        learnedShowUpRate,
-        pollEstimate,
-        menuPopularityMultiplier: 1.0,
-        predictedHeadcount,
-        baseUncertaintyMargin90: uncertaintyMargin,
-        closedLoopAdjustmentFactor: 1.0,
-        uncertaintyMargin,
-        headcountToCookFor,
-        dishPrepPlans: rawDishNames.map((dishName) => ({
-          dishName,
-          foodQuantityPerHeadKg: 0.18,
-          safetyBufferRatio: 1.08,
-          predictedFoodKg: Number((headcountToCookFor * 0.18 * 1.08).toFixed(2)),
-          tasteSignal: 'NEUTRAL',
-          avgPlateWastePct: 10.0,
-        })),
-        explanations: {
-          pollEstimate,
-          learnedShowUpRate,
-          menuDemandScore: 1.0,
-          meanDishRating: 3.8,
-          menuPopularityMultiplier: 1.0,
-          modelDeltaOverPoll: Math.round(predictedHeadcount - pollEstimate),
-        },
-        modelBackend: 'LOCAL_DETERMINISTIC_FALLBACK',
-      };
-    }
-
-    const mappedDishPlans = (predictionResult.dishPrepPlans || []).map((p: any, idx: number) => ({
+    const mappedDishPlans = llmResult.dishPrepPlans.map((p, idx) => ({
       dishId: `D-${String(p.dishName).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8)}-${idx}`,
       dishName: p.dishName,
       foodQuantityPerHeadKg: p.foodQuantityPerHeadKg,
@@ -536,44 +330,70 @@ export const postGenerateForecast = async (req: Request, res: Response) => {
       avgPlateWastePct: p.avgPlateWastePct,
     }));
 
+    const margin = Math.max(0, llmResult.headcountToCookFor - llmResult.expectedStudents);
     const saved = await saveGeneratedForecast({
       hallId: normHall,
       targetDate: dateKey,
       mealType: normMeal,
-      totalRegistered: pollSummary.registeredStudents,
-      pollYesCount: pollSummary.pollYesCount,
-      pollNoCount: pollSummary.pollNoCount,
-      noResponseCount: pollSummary.noResponseCount,
-      learnedShowUpRate: predictionResult.learnedShowUpRate,
-      pollEstimate: predictionResult.pollEstimate,
-      dayType: String(dayType).toUpperCase() as any,
+      totalRegistered: registeredStudents,
+      pollYesCount: willComeCount,
+      pollNoCount: mayNotComeCount,
+      noResponseCount,
+      learnedShowUpRate: 0.92,
+      pollEstimate: Math.round(willComeCount * 0.92 + notSureCount * 0.5),
+      dayType,
       weather: String(weather).toUpperCase() as any,
-      menuPopularityMultiplier: predictionResult.menuPopularityMultiplier,
-      predictedHeadcount: predictionResult.predictedHeadcount,
-      predictedBeforeMargin: predictionResult.predictedHeadcount,
-      baseUncertaintyMargin90: predictionResult.baseUncertaintyMargin90,
-      closedLoopAdjustmentFactor: predictionResult.closedLoopAdjustmentFactor,
-      uncertaintyMargin: predictionResult.uncertaintyMargin,
-      headcountToCookFor: predictionResult.headcountToCookFor,
+      menuPopularityMultiplier: 1.0,
+      predictedHeadcount: llmResult.expectedStudents,
+      predictedBeforeMargin: llmResult.expectedStudents,
+      baseUncertaintyMargin90: margin,
+      closedLoopAdjustmentFactor: 1.0,
+      uncertaintyMargin: margin,
+      headcountToCookFor: llmResult.headcountToCookFor,
       dishPrepPlans: mappedDishPlans,
       dishNames: rawDishNames,
-      explanations: predictionResult.explanations,
-      modelSource,
+      modelSource: llmResult.modelSource,
     });
 
     return res.status(200).json({
       success: true,
-      modelSource,
-      warning,
-      modelBackend: predictionResult.modelBackend,
-      pollSummary,
-      prediction: predictionResult,
+      modelSource: llmResult.modelSource,
+      modelName: llmResult.modelName,
+      calendarContext: {
+        dayType,
+        calendarDetectedDayType: calendarCtx.dayType,
+        eventTitles: calendarCtx.eventTitles,
+      },
+      previousContext: {
+        hasPreviousRecord: prevContext.hasPreviousRecord,
+        previousDate: prevContext.previousDate,
+        previousWastageKg: prevContext.previousWastageKg,
+        previousArrivedStudents: prevContext.previousArrivedStudents,
+      },
+      pollSummary: {
+        registeredStudents,
+        pollYesCount: willComeCount,
+        pollNotSureCount: notSureCount,
+        pollNoCount: mayNotComeCount,
+        noResponseCount,
+        dbPollYesCount: dbPollSummary.pollYesCount,
+        dbPollNotSureCount: dbPollSummary.pollNotSureCount,
+        dbPollNoCount: dbPollSummary.pollNoCount,
+      },
+      prediction: {
+        hallId: normHall,
+        scheduleDate: dateKey,
+        mealType: normMeal,
+        predictedHeadcount: llmResult.expectedStudents,
+        headcountToCookFor: llmResult.headcountToCookFor,
+        dishPrepPlans: llmResult.dishPrepPlans,
+      },
       savedForecast: saved,
     });
   } catch (err: unknown) {
     return res.status(500).json({
       success: false,
-      message: err instanceof Error ? err.message : 'Failed to generate demand forecast',
+      message: err instanceof Error ? err.message : 'Failed to generate cooking plan',
     });
   }
 };
@@ -590,32 +410,20 @@ export const getEvaluationAnalytics = async (req: Request, res: Response) => {
       ? history.dishHistory.filter((d) => d.hallId === hallIdFilter)
       : history.dishHistory;
 
-    let evaluatorSource: 'PYTHON_ML' | 'FALLBACK_LOCAL' = 'PYTHON_ML';
-    let report: any = null;
-
-    try {
-      report = await mlClient.evaluate({
-        mealHistory,
-        dishHistory,
-        rollingWindowMeals: 6,
-      });
-    } catch {
-      evaluatorSource = 'FALLBACK_LOCAL';
-      report = computeLocalFallbackEvaluation(mealHistory, dishHistory);
-    }
-
     return res.status(200).json({
       success: true,
-      evaluatorSource,
       storageSource: history.storageSource,
       totalRecordsEvaluated: mealHistory.length,
-      recentForecasts: history.recentForecasts.slice(0, 12),
-      ...report,
+      recentForecasts: (hallIdFilter
+        ? history.recentForecasts.filter((f) => f.hallId === hallIdFilter)
+        : history.recentForecasts
+      ).slice(0, 20),
+      dishLogCount: dishHistory.length,
     });
   } catch (err: unknown) {
     return res.status(500).json({
       success: false,
-      message: err instanceof Error ? err.message : 'Failed to run Stage 5/6 evaluation',
+      message: err instanceof Error ? err.message : 'Failed to load forecast history',
     });
   }
 };

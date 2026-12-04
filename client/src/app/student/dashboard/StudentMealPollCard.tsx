@@ -3,12 +3,12 @@
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import styles from "./StudentMealPollCard.module.css";
 import { formatDateKey, getEffectiveMenuForDate } from "../menu/menuData";
+import { getApiBaseUrl } from "../menu/menuSyncHelper";
 
-const API_BASE = "http://localhost:5000/api";
 const LOCAL_POLL_STORAGE_KEY = "lpu_student_meal_polls_v1";
 
 type MealTypeUpper = "BREAKFAST" | "LUNCH" | "DINNER";
-type VoteChoice = "YES" | "NO";
+type VoteChoice = "YES" | "NOT_SURE" | "NO";
 
 export default function StudentMealPollCard() {
   const [studentId, setStudentId] = useState("12204918");
@@ -67,7 +67,7 @@ export default function StudentMealPollCard() {
       // Fetch authoritative locked votes for this student from MongoDB
       try {
         const res = await fetch(
-          `${API_BASE}/polls/summary?hallId=${encodeURIComponent(
+          `${getApiBaseUrl()}/polls/summary?hallId=${encodeURIComponent(
             resolvedHall
           )}&targetDate=${encodeURIComponent(dk)}&mealType=LUNCH&studentId=${encodeURIComponent(
             resolvedStudent
@@ -119,7 +119,7 @@ export default function StudentMealPollCard() {
       }
 
       try {
-        const res = await fetch(`${API_BASE}/polls`, {
+        const res = await fetch(`${getApiBaseUrl()}/polls`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -227,7 +227,21 @@ export default function StudentMealPollCard() {
                       : ""
                   }`}
                 >
-                  ✓ Going
+                  ✓ Coming
+                </button>
+                <button
+                  type="button"
+                  disabled={isSaving || isLocked}
+                  onClick={() => void handleVote(mc.id, "NOT_SURE")}
+                  className={`${styles.voteBtn} ${
+                    myChoice === "NOT_SURE"
+                      ? styles.voteBtnUnsureActive
+                      : isLocked
+                      ? styles.voteBtnLockedDim
+                      : ""
+                  }`}
+                >
+                  ? Not Sure
                 </button>
                 <button
                   type="button"
@@ -241,15 +255,28 @@ export default function StudentMealPollCard() {
                       : ""
                   }`}
                 >
-                  ✕ Skipping
+                  ✕ Not Coming
                 </button>
               </div>
 
               {myChoice && (
                 <div className={styles.pollCountFooter}>
                   <span style={{ color: "#64748b" }}>Response locked</span>
-                  <strong style={{ color: myChoice === "YES" ? "#047857" : "#b91c1c" }}>
-                    {myChoice === "YES" ? "Going" : "Skipping"}
+                  <strong
+                    style={{
+                      color:
+                        myChoice === "YES"
+                          ? "#047857"
+                          : myChoice === "NOT_SURE"
+                          ? "#b45309"
+                          : "#b91c1c",
+                    }}
+                  >
+                    {myChoice === "YES"
+                      ? "Coming"
+                      : myChoice === "NOT_SURE"
+                      ? "Not Sure"
+                      : "Not Coming"}
                   </strong>
                 </div>
               )}

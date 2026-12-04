@@ -213,21 +213,6 @@ export default function MessManagerFeedbackPage() {
 
   return (
     <div className={styles.feedbackContainer}>
-      {/* Header */}
-      <div className={styles.pageHeader}>
-        <div className={styles.headerTextGroup}>
-          <h1 className={styles.pageTitle}>Student Feedbacks &amp; Reviews</h1>
-          <p className={styles.pageSubtitle}>
-            Live dietary reviews, dish-by-dish quality ratings, and feedback submitted by students of <strong>{managerHallName} ({managerHallId})</strong>.
-          </p>
-        </div>
-
-        <div className={styles.hallBadgePill}>
-          <span className={styles.hallDot} />
-          <span>Active Mess: {managerHallName}</span>
-        </div>
-      </div>
-
       {/* KPI Summary Cards */}
       <div className={styles.kpiGrid}>
         <div className={styles.kpiCard}>

@@ -6,7 +6,6 @@ import {
   DAYS_OF_WEEK,
   DayOfWeek,
   HostelMenuData,
-  MEAL_TYPES,
   MealType,
   MenuWeekItem,
   WeekDaysMap,
@@ -90,9 +89,7 @@ export default function AdminMenuManagementPage() {
   } | null>(null);
   const [confirmState, setConfirmState] = useState<ConfirmState>(null);
   const [editingPillWeek, setEditingPillWeek] = useState<{ weekId: string; draft: string } | null>(null);
-  const [editingBannerWeek, setEditingBannerWeek] = useState<string | null>(null);
   const pillHandledRef = useRef(false);
-  const bannerHandledRef = useRef(false);
 
   const showToast = useCallback((text: string, isError = false) => {
     setToast({ text, isError });
@@ -662,15 +659,6 @@ export default function AdminMenuManagementPage() {
     setConfirmState(null);
   };
 
-  const weekTotalDishes = useMemo(() => {
-    if (!currentWeek?.days) return 0;
-    return DAYS_OF_WEEK.reduce((total, day) => {
-      const dayMap = currentWeek.days[day];
-      if (!dayMap) return total;
-      return total + MEAL_TYPES.reduce((mSum, m) => mSum + (dayMap[m]?.length || 0), 0);
-    }, 0);
-  }, [currentWeek]);
-
   const confirmDialogProps = useMemo(() => {
     if (!confirmState) {
       return { title: "", message: "", confirmLabel: "Confirm" };
@@ -945,68 +933,8 @@ export default function AdminMenuManagementPage() {
         </div>
       ) : (
         <>
-          {/* Active Week Context & Actions Strip */}
-          <div className={styles.weekSummaryStrip}>
-            <div className={styles.weekSummaryLeft}>
-              <div className={styles.weekSummaryTitleRow}>
-                {editingBannerWeek !== null ? (
-                  <input
-                    autoFocus
-                    className={styles.weekBannerTitleInput}
-                    value={editingBannerWeek}
-                    onFocus={(e) => e.currentTarget.select()}
-                    onChange={(e) => setEditingBannerWeek(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        if (bannerHandledRef.current) return;
-                        bannerHandledRef.current = true;
-                        const nextName = editingBannerWeek.trim();
-                        setEditingBannerWeek(null);
-                        if (nextName && nextName !== currentWeek.weekLabel) {
-                          void handleRenameWeekInline(currentWeek.weekId, nextName);
-                        }
-                      } else if (e.key === "Escape") {
-                        e.preventDefault();
-                        bannerHandledRef.current = true;
-                        setEditingBannerWeek(null);
-                      }
-                    }}
-                    onBlur={() => {
-                      if (bannerHandledRef.current) return;
-                      bannerHandledRef.current = true;
-                      const nextName = editingBannerWeek.trim();
-                      setEditingBannerWeek(null);
-                      if (nextName && nextName !== currentWeek.weekLabel) {
-                        void handleRenameWeekInline(currentWeek.weekId, nextName);
-                      }
-                    }}
-                  />
-                ) : (
-                  <h3
-                    className={styles.weekSummaryTitle}
-                    style={{ cursor: "text" }}
-                    title="Double-click to rename this week"
-                    onDoubleClick={() => {
-                      bannerHandledRef.current = false;
-                      setEditingBannerWeek(currentWeek.weekLabel || currentWeek.weekId);
-                    }}
-                  >
-                    {currentWeek.weekLabel}
-                  </h3>
-                )}
-                {isViewingLiveWeek ? (
-                  <span className={styles.liveBadge}>● Active Live Menu (Synced to Portals)</span>
-                ) : (
-                  <span className={styles.draftBadge}>Standby Rotation Week</span>
-                )}
-              </div>
-              <p className={styles.weekSummarySub}>
-                {currentHostel.hostelId} · {weekTotalDishes} dishes scheduled across 7 days & 4 meals
-                {currentWeek.notes ? ` · ${currentWeek.notes}` : ""}
-              </p>
-            </div>
-
+          {/* Active Week Actions Strip */}
+          <div className={styles.weekSummaryStrip} style={{ justifyContent: "flex-end" }}>
             <div className={styles.weekSummaryActions}>
               {!isViewingLiveWeek && (
                 <button

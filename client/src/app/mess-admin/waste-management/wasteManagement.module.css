@@ -1,0 +1,395 @@
+.wasteContainer {
+  width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 1.75rem 2.25rem 3.5rem 2.25rem;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  background-color: #ffffff;
+}
+
+@media (max-width: 768px) {
+  .wasteContainer {
+    padding: 1.25rem 1rem 2.5rem 1rem;
+  }
+}
+
+/* KPI Row across all Dining Halls */
+.kpiGrid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1.25rem;
+  width: 100%;
+}
+
+@media (max-width: 960px) {
+  .kpiGrid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 600px) {
+  .kpiGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.kpiCard {
+  background-color: #ffffff;
+  border: 1px solid #eef2f6;
+  border-radius: 16px;
+  padding: 1.35rem 1.5rem;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.9rem;
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+}
+
+.kpiCard:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 22px -4px rgba(15, 23, 42, 0.08);
+  border-color: #cbd5e1;
+}
+
+.kpiTopRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.kpiIconBox {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.kpiIconOrange {
+  background-color: #fff7ed;
+  color: #f36f21;
+}
+
+.kpiIconBlue {
+  background-color: #eff6ff;
+  color: #2563eb;
+}
+
+.kpiIconEmerald {
+  background-color: #ecfdf5;
+  color: #10b981;
+}
+
+.kpiPeriodBadge {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #64748b;
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
+  padding: 0.25rem 0.65rem;
+  border-radius: 9999px;
+  white-space: nowrap;
+}
+
+.kpiValue {
+  font-size: 2rem;
+  font-weight: 800;
+  color: #0f172a;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+}
+
+.kpiUnit {
+  font-size: 1rem;
+  font-weight: 650;
+  color: #64748b;
+  margin-left: 0.25rem;
+}
+
+.kpiLabel {
+  font-size: 0.9rem;
+  font-weight: 650;
+  color: #334155;
+  margin-top: 0.35rem;
+}
+
+.kpiSub {
+  font-size: 0.78rem;
+  color: #64748b;
+  margin-top: 0.2rem;
+  line-height: 1.35;
+}
+
+/* Main Cards */
+.panelCard {
+  background-color: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 18px;
+  padding: 1.45rem 1.65rem;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+  display: flex;
+  flex-direction: column;
+  gap: 1.2rem;
+}
+
+.panelHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.panelTitle {
+  font-size: 1.15rem;
+  font-weight: 750;
+  color: #0f172a;
+  margin: 0;
+  letter-spacing: -0.015em;
+}
+
+.panelSubtitle {
+  font-size: 0.84rem;
+  color: #64748b;
+  margin: 0.25rem 0 0 0;
+}
+
+.controlsRow {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.messSelect {
+  padding: 0.52rem 0.9rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background-color: #ffffff;
+  color: #0f172a;
+  font-size: 0.86rem;
+  font-weight: 650;
+  outline: none;
+  cursor: pointer;
+  min-width: 190px;
+  transition: border-color 0.15s ease;
+}
+
+.messSelect:focus {
+  border-color: #f36f21;
+}
+
+.rangeTabs {
+  display: inline-flex;
+  background-color: #f1f5f9;
+  padding: 3px;
+  border-radius: 10px;
+  gap: 3px;
+}
+
+.rangeBtn {
+  border: none;
+  background: transparent;
+  padding: 0.4rem 0.8rem;
+  border-radius: 8px;
+  font-size: 0.79rem;
+  font-weight: 650;
+  color: #64748b;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.rangeBtnActive {
+  background-color: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+/* Quick Mess Pill Selector */
+.messPillsRow {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.messPill {
+  border: 1px solid #e2e8f0;
+  background-color: #f8fafc;
+  color: #475569;
+  padding: 0.38rem 0.85rem;
+  border-radius: 9999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.messPill:hover {
+  border-color: #cbd5e1;
+  background-color: #f1f5f9;
+}
+
+.messPillActive {
+  background-color: #fff7ed;
+  border-color: #f36f21;
+  color: #c2410c;
+  font-weight: 700;
+}
+
+/* Selected Mess Quick Stats */
+.statsStrip {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.85rem;
+}
+
+@media (max-width: 820px) {
+  .statsStrip {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.statChip {
+  background-color: #f8fafc;
+  border: 1px solid #eef2f6;
+  border-radius: 12px;
+  padding: 0.75rem 0.95rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.statChipLabel {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.statChipValue {
+  font-size: 1.15rem;
+  font-weight: 750;
+  color: #0f172a;
+}
+
+/* Chart Box */
+.chartBox {
+  width: 100%;
+  height: 330px;
+}
+
+/* Table */
+.tableWrapper {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+}
+
+.hallTable {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 0.87rem;
+}
+
+.hallTable th {
+  background-color: #f8fafc;
+  padding: 0.82rem 1rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #64748b;
+  border-bottom: 1px solid #e2e8f0;
+  white-space: nowrap;
+}
+
+.hallTable td {
+  padding: 0.88rem 1rem;
+  border-bottom: 1px solid #f1f5f9;
+  color: #1e293b;
+  vertical-align: middle;
+}
+
+.hallRowClickable {
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.hallRowClickable:hover {
+  background-color: #f8fafc;
+}
+
+.hallRowSelected {
+  background-color: #fff7ed;
+}
+
+.hallRowSelected:hover {
+  background-color: #ffedd5;
+}
+
+.totalRow {
+  background-color: #f8fafc;
+  font-weight: 750;
+}
+
+.totalRow td {
+  border-bottom: none;
+  border-top: 2px solid #e2e8f0;
+  color: #0f172a;
+}
+
+.shareTrack {
+  width: 110px;
+  height: 7px;
+  background-color: #e2e8f0;
+  border-radius: 9999px;
+  overflow: hidden;
+  display: inline-block;
+  vertical-align: middle;
+  margin-right: 0.5rem;
+}
+
+.shareFill {
+  height: 100%;
+  background: linear-gradient(90deg, #f36f21 0%, #fb923c 100%);
+  border-radius: 9999px;
+}
+
+.viewTrendTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #ea580c;
+  background-color: #fff7ed;
+  border: 1px solid #fed7aa;
+  padding: 0.25rem 0.65rem;
+  border-radius: 9999px;
+}
+
+.emptyBanner {
+  padding: 2rem;
+  text-align: center;
+  color: #64748b;
+  font-size: 0.9rem;
+}
+
+.errorBanner {
+  padding: 0.85rem 1.1rem;
+  border-radius: 10px;
+  background-color: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
