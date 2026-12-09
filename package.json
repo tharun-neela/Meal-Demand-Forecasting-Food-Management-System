@@ -1,19 +1,15 @@
 {
   "name": "fullstack-web-project",
   "version": "1.0.0",
-  "description": "Full-stack application built with Next.js, React, Node.js, Express, TypeScript, and Python FastAPI ML Service",
+  "description": "Meal Demand Forecasting & Food-Waste Management System built with Next.js, React, TypeScript, Node.js, Express, MongoDB, and NVIDIA NIM LLM",
   "scripts": {
     "dev": "concurrently -n \"BACKEND,FRONTEND\" -c \"magenta.bold,cyan.bold\" \"npm run dev --prefix server\" \"npm run dev --prefix client\"",
-    "dev:all": "concurrently -n \"BACKEND,FRONTEND,ML\" -c \"magenta.bold,cyan.bold,green.bold\" \"npm run dev --prefix server\" \"npm run dev --prefix client\" \"npm run dev:ml\"",
     "dev:server": "npm run dev --prefix server",
     "dev:client": "npm run dev --prefix client",
-    "dev:ml": "ml-service\\.venv\\Scripts\\python.exe -m uvicorn main:app --app-dir ml-service --host 127.0.0.1 --port 8000 --reload",
-    "ml:install": "python -m venv ml-service/.venv && ml-service\\.venv\\Scripts\\pip.exe install -r ml-service/requirements.txt",
-    "ml:train": "curl.exe -s -X POST http://127.0.0.1:5000/api/forecasts/retrain",
     "build:server": "npm run build --prefix server",
     "build:client": "npm run build --prefix client",
     "build": "npm run build:server && npm run build:client",
-    "install:all": "npm install && npm install --prefix server && npm install --prefix client && npm run ml:install"
+    "install:all": "npm install && npm install --prefix server && npm install --prefix client"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"
