@@ -1,211 +1,226 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
-import styles from "./managerWaste.module.css";
+import React, { useState, useEffect, useMemo, useCallback } from "react";
+import styles from "../forecast/managerForecast.module.css";
+import { getEffectiveMenuForDate, MealService } from "../../student/menu/menuData";
+import { getApiBaseUrl } from "../../student/menu/menuSyncHelper";
 import {
-  FoodWasteLog,
-  AiBoardSummary,
-  getStoredWaste,
-  saveStoredWaste,
-  saveStoredAiBoardSummary,
-  fetchWasteLogsFromDb,
-  saveWasteLogToDb,
-  saveWasteBoardToDb,
-} from "./wasteData";
-import { MealService, getEffectiveMenuForDate } from "../../student/menu/menuData";
-import { fetchAndSyncMenusFromServer } from "../../student/menu/menuSyncHelper";
+  detectDishUnit,
+  MeasureUnit,
+  normalizeMeasureUnit,
+  UNIT_OPTIONS,
+} from "@/lib/dishUnits";
 
-type MealSession = FoodWasteLog["mealSession"];
-type FoodUnit = "kg" | "g" | "pieces" | "plates" | "loaves" | "liters";
-
-interface FormFoodLine {
-  id: string;
-  item: string;
-  quantity: string;
-  unit: FoodUnit;
-  unitManuallySet?: boolean;
+interface WastageEntryRow {
+  dishName: string;
+  unit: MeasureUnit;
+  preparedQty: string;
+  surplusQty: string;
+  shortageQty: string;
 }
 
-interface MenuConnectionTip {
-  surplusItem: string;
-  targetMenuDish: string;
-  targetMealSlot: string;
-  recommendation: string;
+interface ExcessReuseTip {
+  dishName: string;
+  surplusDisplay: string;
+  suggestedDish: string;
+  howToUse: string;
+  bestFor: "Next Meal" | "Staff Meal" | "Future Menu";
+  storageTip: string;
 }
 
-interface SurplusTipItem {
-  title: string;
-  menuMatchLabel: string;
-  whatToAdd: string[];
-  howToMake: string[];
-  foodSafety: string;
+interface HallOption {
+  hallId: string;
+  name: string;
+  registered: number;
 }
 
-interface WasteAnalysisResult {
-  peopleFedMin: number;
-  peopleFedMax: number;
-  peopleFedTypical: number;
-  portionInsight: string;
-  boardNotice: string;
-  surplusPeopleNote: string;
-  hasSurplus: boolean;
-  menuConnections: MenuConnectionTip[];
-  surplusTips: SurplusTipItem[];
-  dailyAppeal: string;
-  mealSession: MealSession;
-  wastedSummary: string;
-  surplusSummary: string;
-  savedToDb: boolean;
-}
+type MealSlot = "BREAKFAST" | "LUNCH" | "SNACKS" | "DINNER";
 
-const MEAL_OPTIONS: MealSession[] = ["Breakfast", "Lunch", "Snacks", "Dinner"];
-
-const UNIT_OPTIONS: { value: FoodUnit; label: string }[] = [
-  { value: "kg", label: "kg" },
-  { value: "g", label: "grams (g)" },
-  { value: "pieces", label: "pieces / slices" },
-  { value: "plates", label: "plates" },
-  { value: "loaves", label: "loaves / packs" },
-  { value: "liters", label: "liters" },
-];
-
-function createEmptyLine(prefix: string): FormFoodLine {
-  return {
-    id: `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    item: "",
-    quantity: "",
-    unit: "kg",
-    unitManuallySet: false,
-  };
-}
-
-function suggestUnitForItem(dishName: string): FoodUnit {
-  const lower = dishName.toLowerCase();
-  if (!lower.trim()) return "kg";
-
-  if (/\b(milk|tea|coffee|chai|lassi|buttermilk|juice|soup)\b/.test(lower)) {
-    return "liters";
+function toCanonicalHallId(raw?: string | null): string {
+  const clean = String(raw || "").trim().toUpperCase();
+  const match = clean.match(/BH-?0*(\d+)/);
+  if (match) {
+    return `BH-${match[1].padStart(2, "0")}-M-1`;
   }
-
-  // Combo/gravy/bulk items weighed in kg take priority if paired with liquid/curry
-  if (/\b(sambhar|sambar|dal|rice|pulao|biryani|sabzi|curry|gravy|chutney|curd|raita|poha|upma|khichdi|halwa|chole|rajma|chana)\b/.test(lower)) {
-    return "kg";
-  }
-
-  if (
-    /\b(paratha|prantha|roti|rotis|chapati|chapatis|poori|puri|bhatura|kulcha|naan|bread|sandwich|samosa|kachori|cutlet|pakoda|pakora|bonda|vada|idli|dosa|uttapam|egg|banana|tikki|gulab jamun|jalebi|bun|pav)\b/.test(
-      lower
-    )
-  ) {
-    return "pieces";
-  }
-
-  return "kg";
+  return clean;
 }
 
-function detectDefaultMeal(): MealSession {
-  const hour = new Date().getHours();
-  if (hour < 11) return "Breakfast";
-  if (hour < 16) return "Lunch";
-  if (hour < 19) return "Snacks";
-  return "Dinner";
+function getDefaultMealSlot(): MealSlot {
+  const hr = new Date().getHours();
+  if (hr < 11) return "BREAKFAST";
+  if (hr < 16) return "LUNCH";
+  if (hr < 19) return "SNACKS";
+  return "DINNER";
 }
 
-function getMealDishesList(meal: MealService): string[] {
-  const list: string[] = [];
-  for (const sec of meal.sections) {
+function extractMenuDishes(dateStr: string, mealSlot: MealSlot): string[] {
+  if (!dateStr) return [];
+  const [y, m, d] = dateStr.split("-").map(Number);
+  if (isNaN(y) || isNaN(m) || isNaN(d)) {
+    return [];
+  }
+  const info = getEffectiveMenuForDate(new Date(y, m - 1, d));
+  const mealKey = mealSlot.toLowerCase() as MealService["id"];
+  const mealObj = info.dayMenu.meals[mealKey];
+  const flatDishes: string[] = [];
+  for (const sec of mealObj.sections) {
+    if (sec.category.toLowerCase().includes("beverage")) continue;
     for (const item of sec.items) {
-      const clean = item.trim();
-      if (clean && !list.includes(clean)) list.push(clean);
+      flatDishes.push(item);
     }
   }
-  return list;
+  return flatDishes.slice(0, 10);
 }
 
-function buildUpcomingMenuContext(
-  baseDateStr: string,
-  currentMeal: MealSession,
-  hallId: string
-) {
-  const today = new Date();
-  const [y, m, d] = baseDateStr.split("-").map(Number);
-  const startDate =
-    !isNaN(y) && !isNaN(m) && !isNaN(d)
-      ? new Date(y, m - 1, d)
-      : new Date(today.getFullYear(), today.getMonth(), today.getDate());
-
-  const mealOrder: MealService["id"][] = ["breakfast", "lunch", "snacks", "dinner"];
-  const startIdx = mealOrder.indexOf(currentMeal.toLowerCase() as MealService["id"]);
-
-  const slots: { slot: string; dishes: string[] }[] = [];
-
-  for (let offset = 0; offset <= 1; offset++) {
-    const target = new Date(startDate);
-    target.setDate(startDate.getDate() + offset);
-    const info = getEffectiveMenuForDate(target, today, hallId);
-    const dayPrefix = offset === 0 ? "Today" : "Tomorrow";
-
-    for (let i = 0; i < mealOrder.length; i++) {
-      if (offset === 0 && i <= startIdx) continue;
-      const mealId = mealOrder[i];
-      const mealObj = info.dayMenu.meals[mealId];
-      const dishes = getMealDishesList(mealObj);
-      if (dishes.length > 0) {
-        slots.push({
-          slot: `${dayPrefix} ${mealObj.name}`,
-          dishes,
-        });
-      }
-    }
-  }
-
-  return slots;
+function sanitizeIntegerInput(raw: string): string {
+  return raw.replace(/[^\d]/g, "");
 }
+
+function sanitizeDecimalInput(raw: string): string {
+  const cleaned = raw.replace(/[^\d.]/g, "");
+  const parts = cleaned.split(".");
+  if (parts.length <= 1) return cleaned;
+  return `${parts[0]}.${parts.slice(1).join("")}`;
+}
+
+function numOrEmpty(val: unknown): string {
+  const num = Number(val);
+  if (!Number.isFinite(num) || num <= 0) return "";
+  return String(num);
+}
+
+const MEAL_LABELS: Record<MealSlot, string> = {
+  BREAKFAST: "Breakfast",
+  LUNCH: "Lunch",
+  SNACKS: "Snacks",
+  DINNER: "Dinner",
+};
 
 export default function MessManagerFoodWastePage() {
-  const [managerHallId, setManagerHallId] = useState("BH-01-M-1");
-  const [managerName, setManagerName] = useState("Mess Manager");
+  const [hallOptions, setHallOptions] = useState<HallOption[]>([]);
+  const [hallId, setHallId] = useState("");
+  const [targetDate, setTargetDate] = useState("");
+  const [mealType, setMealType] = useState<MealSlot>("LUNCH");
 
-  // Form fields
-  const [formDate, setFormDate] = useState("");
-  const [mealSession, setMealSession] = useState<MealSession>("Lunch");
-  const [wastedLines, setWastedLines] = useState<FormFoodLine[]>([
-    { id: "w-init", item: "", quantity: "", unit: "kg", unitManuallySet: false },
-  ]);
-  const [surplusLines, setSurplusLines] = useState<FormFoodLine[]>([
-    { id: "s-init", item: "", quantity: "", unit: "kg", unitManuallySet: false },
-  ]);
-  const [notes, setNotes] = useState<string>("");
-  const [menuSyncTick, setMenuSyncTick] = useState(0);
+  // Typeable string inputs so users can clear/type freely without stuck 0 or click steppers
+  const [studentsAte, setStudentsAte] = useState<string>("");
+  const [totalPlateWasteKg, setTotalPlateWasteKg] = useState<string>("");
+  const [wastageRows, setWastageRows] = useState<WastageEntryRow[]>([]);
+  const [reuseTips, setReuseTips] = useState<ExcessReuseTip[]>([]);
+  const [isLoadingTips, setIsLoadingTips] = useState(false);
+  const [hasSavedWastage, setHasSavedWastage] = useState(false);
+  const [isSavingWastage, setIsSavingWastage] = useState(false);
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Submission & AI Result
-  const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
-  const [analysisResult, setAnalysisResult] = useState<WasteAnalysisResult | null>(null);
-  const [copiedBoard, setCopiedBoard] = useState(false);
+  const menuDishes = useMemo(
+    () => extractMenuDishes(targetDate, mealType),
+    [targetDate, mealType]
+  );
+
+  const loadSavedKitchenEntry = useCallback(
+    async (hall: string, date: string, meal: MealSlot, fallbackDishes: string[]) => {
+      if (!date) return;
+      try {
+        const res = await fetch(
+          `${getApiBaseUrl()}/kitchen/entry?hallId=${encodeURIComponent(hall)}&scheduleDate=${encodeURIComponent(date)}&mealType=${encodeURIComponent(meal)}`,
+          { cache: "no-store" }
+        );
+        const json = await res.json();
+        if (res.ok && json.success && json.data) {
+          setStudentsAte(numOrEmpty(json.data.actualHeadcount));
+          setTotalPlateWasteKg(numOrEmpty(json.data.totalPlateWasteKg));
+          setReuseTips(Array.isArray(json.data.reuseTips) ? json.data.reuseTips : []);
+
+          if (json.data.hasSavedEntries && Array.isArray(json.data.entries) && json.data.entries.length > 0) {
+            setHasSavedWastage(true);
+            setWastageRows(
+              json.data.entries.map(
+                (entry: {
+                  dishName?: string;
+                  unit?: string;
+                  preparedQty?: number;
+                  surplusQty?: number;
+                  shortageQty?: number;
+                  foodMadeKg?: number;
+                  kitchenSurplusKg?: number;
+                  shortageKg?: number;
+                }) => {
+                  const name = String(entry.dishName || "");
+                  const unit = entry.unit
+                    ? normalizeMeasureUnit(entry.unit)
+                    : detectDishUnit(name).unit;
+                  return {
+                    dishName: name,
+                    unit,
+                    preparedQty: numOrEmpty(entry.preparedQty ?? entry.foodMadeKg),
+                    surplusQty: numOrEmpty(entry.surplusQty ?? entry.kitchenSurplusKg),
+                    shortageQty: numOrEmpty(entry.shortageQty ?? entry.shortageKg),
+                  };
+                }
+              )
+            );
+            return;
+          }
+        }
+      } catch {
+        // Fall through to empty menu rows
+      }
+
+      setHasSavedWastage(false);
+      setTotalPlateWasteKg("");
+      setReuseTips([]);
+      setWastageRows(
+        fallbackDishes.map((dishName) => ({
+          dishName,
+          unit: detectDishUnit(dishName).unit,
+          preparedQty: "",
+          surplusQty: "",
+          shortageQty: "",
+        }))
+      );
+    },
+    []
+  );
 
   useEffect(() => {
     let active = true;
 
     const init = async () => {
-      await Promise.resolve();
-      if (!active) return;
-
       const todayIso = new Date().toISOString().split("T")[0];
-      setFormDate(todayIso);
-      setMealSession(detectDefaultMeal());
-
+      const slot = getDefaultMealSlot();
+      let resolvedHall = "";
       try {
         const storedHall = localStorage.getItem("lpu_user_hall_id");
-        const storedName = localStorage.getItem("lpu_user_name");
-        if (storedHall) setManagerHallId(storedHall);
-        if (storedName) setManagerName(storedName);
+        if (storedHall) resolvedHall = toCanonicalHallId(storedHall);
       } catch {
-        // ignore storage restrictions
+        // ignore
       }
 
-      await fetchAndSyncMenusFromServer();
-      if (active) setMenuSyncTick((n) => n + 1);
+      if (!active) return;
+      setTargetDate(todayIso);
+      setMealType(slot);
+
+      try {
+        const hallsRes = await fetch(`${getApiBaseUrl()}/dining-halls`, { cache: "no-store" });
+        const hallsJson = await hallsRes.json();
+        if (active && hallsJson.success && Array.isArray(hallsJson.data) && hallsJson.data.length > 0) {
+          const loaded: HallOption[] = hallsJson.data.map(
+            (h: { id?: string; hallId?: string; name?: string; registered?: number }) => ({
+              hallId: toCanonicalHallId(h.id || h.hallId),
+              name: String(h.name || h.id || "Mess Hall"),
+              registered: Number(h.registered) || 0,
+            })
+          );
+          setHallOptions(loaded);
+          const matched = loaded.find((h) => h.hallId === resolvedHall);
+          setHallId(matched ? matched.hallId : loaded[0].hallId);
+        } else if (active && resolvedHall) {
+          setHallId(resolvedHall);
+        }
+      } catch {
+        if (active && resolvedHall) setHallId(resolvedHall);
+      }
     };
 
     void init();
@@ -214,655 +229,458 @@ export default function MessManagerFoodWastePage() {
     };
   }, []);
 
-  const currentMealDishes = useMemo(() => {
-    void menuSyncTick;
-    if (!formDate) return [];
-    const today = new Date();
-    const [y, m, d] = formDate.split("-").map(Number);
-    const target =
-      !isNaN(y) && !isNaN(m) && !isNaN(d)
-        ? new Date(y, m - 1, d)
-        : new Date(today.getFullYear(), today.getMonth(), today.getDate());
-    const info = getEffectiveMenuForDate(target, today, managerHallId);
-    const key = mealSession.toLowerCase() as MealService["id"];
-    return getMealDishesList(info.dayMenu.meals[key]);
-  }, [formDate, mealSession, managerHallId, menuSyncTick]);
+  useEffect(() => {
+    if (!targetDate || !hallId) return;
+    let active = true;
+    void (async () => {
+      await Promise.resolve();
+      if (!active) return;
+      setSavedNotice(null);
+      setErrorMsg(null);
+      await loadSavedKitchenEntry(hallId, targetDate, mealType, menuDishes);
+    })();
+    return () => {
+      active = false;
+    };
+  }, [hallId, targetDate, mealType, menuDishes, loadSavedKitchenEntry]);
 
-  const updateLine = (
-    setter: React.Dispatch<React.SetStateAction<FormFoodLine[]>>,
-    id: string,
-    patch: Partial<FormFoodLine>
-  ) => {
-    setter((prev) =>
-      prev.map((row) => {
-        if (row.id !== id) return row;
-        const next = { ...row, ...patch };
-        if (patch.item !== undefined && !row.unitManuallySet && !patch.unitManuallySet) {
-          next.unit = suggestUnitForItem(patch.item);
-        }
-        return next;
-      })
-    );
-  };
-
-  const toggleMenuChip = (
-    setter: React.Dispatch<React.SetStateAction<FormFoodLine[]>>,
-    prefix: string,
-    dish: string
-  ) => {
-    setter((prev) => {
-      const existing = prev.find(
-        (r) => r.item.trim().toLowerCase() === dish.toLowerCase()
-      );
-      if (existing) {
-        if (prev.length === 1) {
-          return [{ ...existing, item: "", quantity: "", unit: "kg", unitManuallySet: false }];
-        }
-        return prev.filter((r) => r.id !== existing.id);
-      }
-
-      const emptySlot = prev.find((r) => !r.item.trim() && !r.quantity.trim());
-      const smartUnit = suggestUnitForItem(dish);
-      if (emptySlot) {
-        return prev.map((r) =>
-          r.id === emptySlot.id
-            ? { ...r, item: dish, unit: smartUnit, unitManuallySet: false }
-            : r
-        );
-      }
-      return [
-        ...prev,
-        {
-          id: `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          item: dish,
-          quantity: "",
-          unit: smartUnit,
-          unitManuallySet: false,
-        },
-      ];
-    });
-  };
-
-  const isChipSelected = (lines: FormFoodLine[], dish: string) =>
-    lines.some((r) => r.item.trim().toLowerCase() === dish.toLowerCase());
-
-  const handleClear = () => {
-    setWastedLines([createEmptyLine("w")]);
-    setSurplusLines([createEmptyLine("s")]);
-    setNotes("");
-    setFormError(null);
-    setAnalysisResult(null);
-  };
-
-  const handleAnalyzeSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-
-    const activeWaste = wastedLines.filter(
-      (r) => r.item.trim().length > 0 || Number(r.quantity) > 0
-    );
-    const activeSurplus = surplusLines.filter(
-      (r) => r.item.trim().length > 0 || Number(r.quantity) > 0
-    );
-
-    if (activeWaste.length === 0 && activeSurplus.length === 0) {
-      setFormError("Please enter at least one wasted or surplus/excess food item.");
+  const handleFetchReuseTips = async () => {
+    const excessItems = wastageRows
+      .filter((r) => (Number(r.surplusQty) || 0) > 0 && r.dishName.trim())
+      .map((r) => ({
+        dishName: r.dishName.trim(),
+        unit: r.unit,
+        surplusQty: Number(r.surplusQty) || 0,
+      }));
+    if (excessItems.length === 0) {
+      setErrorMsg("Enter Unserved Extra greater than 0 on at least one dish to get reuse tips.");
       return;
     }
-
-    const missingQty = [...activeWaste, ...activeSurplus].find(
-      (r) => r.item.trim().length > 0 && !(Number(r.quantity) > 0)
-    );
-    if (missingQty) {
-      setFormError(`Please enter a quantity for "${missingQty.item}".`);
-      return;
-    }
-
-    const formattedWastePayload = activeWaste.map((r) => ({
-      item: r.item.trim() || `${mealSession} Food`,
-      quantity: Math.max(0, Number(r.quantity) || 0),
-      unit: r.unit,
-    }));
-
-    const formattedSurplusPayload = activeSurplus.map((r) => ({
-      item: r.item.trim() || `${mealSession} Surplus`,
-      quantity: Math.max(0, Number(r.quantity) || 0),
-      unit: r.unit,
-    }));
-
-    setFormError(null);
-    setIsAnalyzing(true);
-
+    setIsLoadingTips(true);
+    setErrorMsg(null);
     try {
-      const targetDateStr = formDate || new Date().toISOString().split("T")[0];
-      const upcomingMenuContext = buildUpcomingMenuContext(
-        targetDateStr,
-        mealSession,
-        managerHallId
-      );
-
-      const res = await fetch("/api/waste-ai", {
+      const res = await fetch(`${getApiBaseUrl()}/kitchen/reuse-tips`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          action: "analyze_wastage_and_surplus",
-          hallId: managerHallId,
-          date: targetDateStr,
-          mealSession,
-          wastedEntries: formattedWastePayload,
-          surplusEntries: formattedSurplusPayload,
-          upcomingMenuContext,
-          additionalNotes: notes.trim(),
+          hallId,
+          scheduleDate: targetDate,
+          mealType,
+          excessItems,
         }),
       });
-
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || "Unable to analyze food details right now.");
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.message || "Could not load reuse suggestions.");
       }
-
-      const estWasteKg = Number(data.estimatedWastedKg ?? 0);
-      const estExtraKg = Number(data.estimatedExtraKg ?? 0);
-      const wastedSummaryText = String(data.wastedSummaryText || "");
-      const surplusSummaryText = String(data.surplusSummaryText || "");
-
-      const record: Partial<FoodWasteLog> = {
-        id: `FW-${Date.now().toString().slice(-6)}`,
-        date: targetDateStr,
-        mealSession,
-        dishName: wastedSummaryText || surplusSummaryText || `${mealSession} Meal`,
-        wastedKg: estWasteKg,
-        extraKg: estExtraKg,
-        category:
-          formattedSurplusPayload.length > 0 && formattedWastePayload.length === 0
-            ? "Kitchen Surplus / Extra Cooked"
-            : "Plate Waste",
-        peopleFed: Number(data.peopleFedTypical ?? data.peopleFedMin ?? 0),
-        aiCalculationReason: `Approx. ${data.peopleFedMin}–${data.peopleFedMax} people | ${data.portionInsight || ""}`,
-        aiBoardNotice: String(data.boardNotice || ""),
-        recordedBy: `${managerName} (Mess Manager)`,
-        hallId: managerHallId,
-        notes: [
-          surplusSummaryText ? `Surplus: ${surplusSummaryText}` : "",
-          notes.trim(),
-        ]
-          .filter(Boolean)
-          .join(" | "),
-        repurposedDish:
-          Array.isArray(data.surplusTips) && data.surplusTips[0]?.title
-            ? String(data.surplusTips[0].title)
-            : undefined,
-        repurposeStatus: "Pending",
-        createdAt: new Date().toISOString(),
-      };
-
-      let savedToDb = false;
-      try {
-        const saved = await saveWasteLogToDb(record);
-        const latestLogs = await fetchWasteLogsFromDb(managerHallId);
-        saveStoredWaste(latestLogs.length > 0 ? latestLogs : [saved, ...getStoredWaste()]);
-
-        const boardSummary: AiBoardSummary = {
-          date: targetDateStr,
-          hallId: managerHallId,
-          totalWasteKg: estWasteKg,
-          peopleFed: Number(data.peopleFedTypical ?? data.peopleFedMin ?? 0),
-          calculationBreakdown: String(data.portionInsight || ""),
-          boardDisplayText: String(data.boardNotice || ""),
-          studentAppeal: String(data.dailyAppeal || ""),
-          dailySlogan: "",
-          model: "AI Meal Estimator",
-          generatedAt: new Date().toLocaleTimeString([], {
-            hour: "2-digit",
-            minute: "2-digit",
-          }),
-        };
-        saveStoredAiBoardSummary(boardSummary);
-        await saveWasteBoardToDb(managerHallId, boardSummary);
-        savedToDb = true;
-      } catch {
-        // Keep UI result usable even if Express backend is restarting
-      }
-
-      setAnalysisResult({
-        peopleFedMin: Number(data.peopleFedMin ?? 0),
-        peopleFedMax: Number(data.peopleFedMax ?? 0),
-        peopleFedTypical: Number(data.peopleFedTypical ?? 0),
-        portionInsight: String(data.portionInsight || ""),
-        boardNotice: String(data.boardNotice || ""),
-        surplusPeopleNote: String(data.surplusPeopleNote || ""),
-        hasSurplus: Boolean(data.hasSurplus),
-        menuConnections: Array.isArray(data.menuConnections) ? data.menuConnections : [],
-        surplusTips: Array.isArray(data.surplusTips) ? data.surplusTips : [],
-        dailyAppeal: String(data.dailyAppeal || ""),
-        mealSession,
-        wastedSummary: wastedSummaryText,
-        surplusSummary: surplusSummaryText,
-        savedToDb,
-      });
-    } catch (err: unknown) {
-      setFormError(
-        err instanceof Error ? err.message : "Failed to analyze food wastage details."
-      );
+      setReuseTips(Array.isArray(json.data) ? json.data : []);
+    } catch {
+      setErrorMsg("Could not load reuse suggestions. Please check connection and try again.");
     } finally {
-      setIsAnalyzing(false);
+      setIsLoadingTips(false);
     }
   };
 
-  const handleCopyBoardNotice = () => {
-    if (!analysisResult?.boardNotice) return;
-    navigator.clipboard.writeText(analysisResult.boardNotice);
-    setCopiedBoard(true);
-    setTimeout(() => setCopiedBoard(false), 2000);
+  const handleSaveFoodWastage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!targetDate || wastageRows.length === 0) return;
+    const arrivedCount = Math.round(Number(studentsAte) || 0);
+    if (arrivedCount <= 0) {
+      setErrorMsg("Please enter how many students arrived (greater than 0) before saving.");
+      return;
+    }
+    setIsSavingWastage(true);
+    setSavedNotice(null);
+    setErrorMsg(null);
+    try {
+      const drumWasteKg = Math.max(0, Number(totalPlateWasteKg) || 0);
+      const res = await fetch(`${getApiBaseUrl()}/kitchen/entry`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          hallId,
+          scheduleDate: targetDate,
+          mealType,
+          actualHeadcount: arrivedCount,
+          totalPlateWasteKg: drumWasteKg,
+          entries: wastageRows.map((r) => {
+            const prepared = Math.max(0, Number(r.preparedQty) || 0);
+            const surplus = Math.max(0, Number(r.surplusQty) || 0);
+            const shortage = Math.max(0, Number(r.shortageQty) || 0);
+            return {
+              dishName: r.dishName.trim() || "Mess Item",
+              unit: r.unit,
+              preparedQty: prepared,
+              surplusQty: surplus,
+              shortageQty: shortage,
+              plateWasteQty: 0,
+              foodMadeKg: prepared,
+              kitchenSurplusKg: surplus,
+              shortageKg: shortage,
+              plateWasteKg: 0,
+            };
+          }),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.message || "Could not save food wastage.");
+      }
+
+      setHasSavedWastage(true);
+      if (Array.isArray(json.reuseTips)) {
+        setReuseTips(json.reuseTips);
+      }
+      setSavedNotice(`Saved food record for ${MEAL_LABELS[mealType]} (${targetDate}).`);
+    } catch {
+      setErrorMsg("Could not save food wastage. Please check connection and try again.");
+    } finally {
+      setIsSavingWastage(false);
+    }
   };
 
-  const peopleRangeText = analysisResult
-    ? analysisResult.peopleFedMin === analysisResult.peopleFedMax
-      ? `${analysisResult.peopleFedMin} People`
-      : `${analysisResult.peopleFedMin} – ${analysisResult.peopleFedMax} People`
-    : "";
-
-  const hasAnyInput =
-    wastedLines.some((r) => r.item.trim() || r.quantity.trim()) ||
-    surplusLines.some((r) => r.item.trim() || r.quantity.trim()) ||
-    Boolean(notes.trim()) ||
-    Boolean(analysisResult);
+  const hasAnyExcess = wastageRows.some((r) => (Number(r.surplusQty) || 0) > 0);
 
   return (
-    <div className={styles.wasteContainer}>
-      <form onSubmit={handleAnalyzeSubmit} className={styles.formCard}>
-        {/* Date & Meal Type */}
-        <div className={styles.topMetaRow}>
+    <div className={styles.forecastContainer}>
+      {errorMsg && <div className={styles.alertBannerRed}>{errorMsg}</div>}
+
+      <section className={styles.panelCard} aria-label="Enter Food Wastage">
+        <div className={styles.panelHeader}>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.65rem", flexWrap: "wrap" }}>
+            <h2 className={styles.panelTitle}>
+              Enter Food Wastage ({MEAL_LABELS[mealType]})
+            </h2>
+            {hasSavedWastage && <span className={styles.pillGray}>Loaded from saved record</span>}
+          </div>
+          {savedNotice && <span className={styles.pillGreen}>✓ {savedNotice}</span>}
+        </div>
+
+        <div className={styles.controlsGrid} style={{ gridTemplateColumns: "repeat(3, 1fr)" }}>
           <div className={styles.fieldGroup}>
-            <label htmlFor="waste-date" className={styles.fieldLabel}>
-              Date
-            </label>
+            <label className={styles.fieldLabel}>Mess Hall</label>
+            <select
+              value={hallId}
+              onChange={(e) => setHallId(e.target.value)}
+              className={styles.fieldSelect}
+            >
+              {hallOptions.map((h) => (
+                <option key={h.hallId} value={h.hallId}>
+                  {h.name} ({h.registered} students)
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className={styles.fieldGroup}>
+            <label className={styles.fieldLabel}>Date</label>
             <input
-              id="waste-date"
               type="date"
-              value={formDate}
-              onChange={(e) => setFormDate(e.target.value)}
-              className={styles.textInput}
+              value={targetDate}
+              onChange={(e) => setTargetDate(e.target.value)}
+              className={styles.fieldInput}
             />
           </div>
 
           <div className={styles.fieldGroup}>
-            <span className={styles.fieldLabel}>Meal Type *</span>
-            <div className={styles.mealPillsRow} role="group" aria-label="Meal Type">
-              {MEAL_OPTIONS.map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  onClick={() => setMealSession(option)}
-                  className={`${styles.mealPillBtn} ${
-                    mealSession === option ? styles.mealPillActive : ""
-                  }`}
-                >
-                  {option}
-                </button>
-              ))}
-            </div>
+            <label className={styles.fieldLabel}>Meal</label>
+            <select
+              value={mealType}
+              onChange={(e) => setMealType(e.target.value as MealSlot)}
+              className={styles.fieldSelect}
+            >
+              <option value="BREAKFAST">Breakfast</option>
+              <option value="LUNCH">Lunch</option>
+              <option value="SNACKS">Snacks</option>
+              <option value="DINNER">Dinner</option>
+            </select>
           </div>
         </div>
 
-        {/* Food Wasted Details */}
-        <div className={styles.sectionBox}>
-          <div className={styles.sectionHeader}>
-            <h2 className={styles.sectionTitle}>Food Wasted</h2>
-            <span className={styles.sectionTag}>Supports kg, grams, pieces, plates &amp; liters</span>
-          </div>
+        <form
+          onSubmit={handleSaveFoodWastage}
+          style={{ display: "flex", flexDirection: "column", gap: "1rem" }}
+        >
+          <div style={{ display: "flex", alignItems: "flex-end", gap: "1rem", flexWrap: "wrap" }}>
+            <div className={styles.fieldGroup} style={{ minWidth: "220px" }}>
+              <label className={styles.fieldLabel}>Students Who Arrived</label>
+              <input
+                type="text"
+                inputMode="numeric"
+                placeholder="Type count (e.g. 760)"
+                value={studentsAte}
+                onChange={(e) => setStudentsAte(sanitizeIntegerInput(e.target.value))}
+                className={styles.fieldInput}
+              />
+            </div>
 
-          <div className={styles.itemRowsList}>
-            {wastedLines.map((row, idx) => (
-              <div key={row.id} className={styles.itemEntryRow}>
-                <input
-                  type="text"
-                  aria-label={`Wasted dish ${idx + 1}`}
-                  placeholder="Dish name (e.g. Idli-Sambhar or Tandoori Roti)"
-                  value={row.item}
-                  onChange={(e) =>
-                    updateLine(setWastedLines, row.id, { item: e.target.value })
-                  }
-                  className={styles.textInput}
-                />
-                <input
-                  type="number"
-                  aria-label={`Wasted quantity ${idx + 1}`}
-                  min="0"
-                  step="any"
-                  placeholder="Qty"
-                  value={row.quantity}
-                  onChange={(e) =>
-                    updateLine(setWastedLines, row.id, { quantity: e.target.value })
-                  }
-                  className={styles.numberInput}
-                />
-                <select
-                  aria-label={`Wasted unit ${idx + 1}`}
-                  value={row.unit}
-                  onChange={(e) =>
-                    updateLine(setWastedLines, row.id, {
-                      unit: e.target.value as FoodUnit,
-                      unitManuallySet: true,
-                    })
-                  }
-                  className={styles.unitSelect}
-                >
-                  {UNIT_OPTIONS.map((u) => (
-                    <option key={u.value} value={u.value}>
-                      {u.label}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setWastedLines((prev) =>
-                      prev.length > 1
-                        ? prev.filter((r) => r.id !== row.id)
-                        : [{ ...row, item: "", quantity: "", unit: "kg", unitManuallySet: false }]
-                    )
-                  }
-                  className={styles.removeRowBtn}
-                  title="Remove item"
-                  aria-label="Remove item"
-                >
-                  &times;
-                </button>
-              </div>
-            ))}
+            <div className={styles.fieldGroup} style={{ minWidth: "240px" }}>
+              <label className={styles.fieldLabel}>Total Plate Waste Drum (kg)</label>
+              <input
+                type="text"
+                inputMode="decimal"
+                placeholder="Type kg (e.g. 42.5)"
+                value={totalPlateWasteKg}
+                onChange={(e) => setTotalPlateWasteKg(sanitizeDecimalInput(e.target.value))}
+                className={styles.fieldInput}
+              />
+            </div>
 
             <button
               type="button"
-              onClick={() => setWastedLines((prev) => [...prev, createEmptyLine("w")])}
-              className={styles.addRowBtn}
+              onClick={() =>
+                setWastageRows((prev) => [
+                  ...prev,
+                  {
+                    dishName: "",
+                    unit: "kg",
+                    preparedQty: "",
+                    surplusQty: "",
+                    shortageQty: "",
+                  },
+                ])
+              }
+              className={styles.btnDark}
             >
-              + Add Another Wasted Item
+              + Add Dish
             </button>
           </div>
 
-          {currentMealDishes.length > 0 && (
-            <div className={styles.chipsWrap}>
-              <span className={styles.chipsLabel}>{mealSession} Menu:</span>
-              {currentMealDishes.map((dish) => (
-                <button
-                  key={`waste-${dish}`}
-                  type="button"
-                  onClick={() => toggleMenuChip(setWastedLines, "w", dish)}
-                  className={`${styles.dishChip} ${
-                    isChipSelected(wastedLines, dish) ? styles.dishChipSelected : ""
-                  }`}
-                >
-                  {dish}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+          <div className={styles.tableWrapper}>
+            <table className={styles.dataTable}>
+              <thead>
+                <tr>
+                  <th>Dish Name</th>
+                  <th>Unit</th>
+                  <th>Food Prepared</th>
+                  <th>Unserved Extra</th>
+                  <th>Shortage</th>
+                  <th aria-label="Remove row" />
+                </tr>
+              </thead>
+              <tbody>
+                {wastageRows.map((row, idx) => {
+                  const comboNote = detectDishUnit(row.dishName).comboNote;
+                  const inputMode = row.unit === "pcs" ? "numeric" : "decimal";
+                  const sanitize =
+                    row.unit === "pcs" ? sanitizeIntegerInput : sanitizeDecimalInput;
+                  return (
+                    <tr key={`waste-row-${idx}`}>
+                      <td style={{ minWidth: "215px" }}>
+                        <input
+                          type="text"
+                          placeholder="Dish name"
+                          value={row.dishName}
+                          onChange={(e) => {
+                            const nextName = e.target.value;
+                            const autoUnit = nextName.trim()
+                              ? detectDishUnit(nextName).unit
+                              : row.unit;
+                            setWastageRows((prev) =>
+                              prev.map((r, i) =>
+                                i === idx ? { ...r, dishName: nextName, unit: autoUnit } : r
+                              )
+                            );
+                          }}
+                          className={styles.fieldInput}
+                        />
+                        {comboNote && (
+                          <span
+                            style={{
+                              display: "block",
+                              fontSize: "0.7rem",
+                              color: "#64748b",
+                              marginTop: "0.2rem",
+                            }}
+                          >
+                            Combo: {comboNote}
+                          </span>
+                        )}
+                      </td>
+                      <td style={{ minWidth: "150px" }}>
+                        <select
+                          aria-label={`Measurement unit for ${row.dishName || "dish"}`}
+                          value={row.unit}
+                          onChange={(e) => {
+                            const nextUnit = normalizeMeasureUnit(e.target.value);
+                            setWastageRows((prev) =>
+                              prev.map((r, i) => (i === idx ? { ...r, unit: nextUnit } : r))
+                            );
+                          }}
+                          className={styles.fieldSelect}
+                        >
+                          {UNIT_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td style={{ minWidth: "125px" }}>
+                        <input
+                          type="text"
+                          inputMode={inputMode}
+                          placeholder={`0 ${row.unit}`}
+                          value={row.preparedQty}
+                          onChange={(e) => {
+                            const val = sanitize(e.target.value);
+                            setWastageRows((prev) =>
+                              prev.map((r, i) => (i === idx ? { ...r, preparedQty: val } : r))
+                            );
+                          }}
+                          className={styles.fieldInput}
+                        />
+                      </td>
+                      <td style={{ minWidth: "125px" }}>
+                        <input
+                          type="text"
+                          inputMode={inputMode}
+                          placeholder={`0 ${row.unit}`}
+                          value={row.surplusQty}
+                          onChange={(e) => {
+                            const val = sanitize(e.target.value);
+                            setWastageRows((prev) =>
+                              prev.map((r, i) => (i === idx ? { ...r, surplusQty: val } : r))
+                            );
+                          }}
+                          className={styles.fieldInput}
+                        />
+                      </td>
+                      <td style={{ minWidth: "125px" }}>
+                        <input
+                          type="text"
+                          inputMode={inputMode}
+                          placeholder={`0 ${row.unit}`}
+                          value={row.shortageQty}
+                          onChange={(e) => {
+                            const val = sanitize(e.target.value);
+                            setWastageRows((prev) =>
+                              prev.map((r, i) => (i === idx ? { ...r, shortageQty: val } : r))
+                            );
+                          }}
+                          className={styles.fieldInput}
+                        />
+                      </td>
+                      <td>
+                        {wastageRows.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setWastageRows((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className={styles.removeRowBtn}
+                            title="Remove dish"
+                          >
+                            ×
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
 
-        {/* Food Surplus / Excess / Extra */}
-        <div className={styles.sectionSurplusBox}>
-          <div className={styles.sectionHeader}>
-            <h2 className={styles.sectionTitle}>Food Surplus / Excess / Extra Prepared</h2>
-            <span className={`${styles.sectionTag} ${styles.sectionTagGreen}`}>
-              AI matches with upcoming menu items
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "flex-end",
+              gap: "0.65rem",
+              flexWrap: "wrap",
+            }}
+          >
+            {hasAnyExcess && (
+              <button
+                type="button"
+                onClick={handleFetchReuseTips}
+                disabled={isLoadingTips}
+                className={styles.btnDark}
+              >
+                {isLoadingTips ? "Getting Tips..." : "Get Reuse Suggestions"}
+              </button>
+            )}
+            <button type="submit" disabled={isSavingWastage} className={styles.btnPrimary}>
+              {isSavingWastage ? "Saving..." : "Save Food Wastage"}
+            </button>
+          </div>
+        </form>
+      </section>
+
+      {(reuseTips.length > 0 || isLoadingTips) && (
+        <section className={styles.panelCard} aria-label="Excess Food Reuse Suggestions">
+          <div className={styles.panelHeader}>
+            <h2 className={styles.panelTitle}>Excess Food Reuse Suggestions</h2>
+            <span className={styles.pillGreen}>
+              {reuseTips.length} {reuseTips.length === 1 ? "idea" : "ideas"}
             </span>
           </div>
 
-          <div className={styles.itemRowsList}>
-            {surplusLines.map((row, idx) => (
-              <div key={row.id} className={styles.itemEntryRow}>
-                <input
-                  type="text"
-                  aria-label={`Surplus dish ${idx + 1}`}
-                  placeholder="Excess item (e.g. Missi Prantha, Bread, Plain Rice)"
-                  value={row.item}
-                  onChange={(e) =>
-                    updateLine(setSurplusLines, row.id, { item: e.target.value })
-                  }
-                  className={styles.textInput}
-                />
-                <input
-                  type="number"
-                  aria-label={`Surplus quantity ${idx + 1}`}
-                  min="0"
-                  step="any"
-                  placeholder="Qty"
-                  value={row.quantity}
-                  onChange={(e) =>
-                    updateLine(setSurplusLines, row.id, { quantity: e.target.value })
-                  }
-                  className={styles.numberInput}
-                />
-                <select
-                  aria-label={`Surplus unit ${idx + 1}`}
-                  value={row.unit}
-                  onChange={(e) =>
-                    updateLine(setSurplusLines, row.id, {
-                      unit: e.target.value as FoodUnit,
-                      unitManuallySet: true,
-                    })
-                  }
-                  className={styles.unitSelect}
-                >
-                  {UNIT_OPTIONS.map((u) => (
-                    <option key={u.value} value={u.value}>
-                      {u.label}
-                    </option>
+          {isLoadingTips && reuseTips.length === 0 ? (
+            <p style={{ margin: 0, color: "#64748b", fontSize: "0.9rem" }}>
+              Preparing practical reuse ideas for your leftover dishes...
+            </p>
+          ) : (
+            <div className={styles.tableWrapper}>
+              <table className={styles.dataTable}>
+                <thead>
+                  <tr>
+                    <th>Excess Item</th>
+                    <th>Suggested Reuse Dish</th>
+                    <th>How to Use</th>
+                    <th>Best For</th>
+                    <th>Storage Tip</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {reuseTips.map((tip, idx) => (
+                    <tr key={`reuse-tip-${idx}`}>
+                      <td>
+                        <strong>{tip.dishName}</strong>
+                        <span
+                          style={{
+                            display: "block",
+                            fontSize: "0.75rem",
+                            color: "#64748b",
+                          }}
+                        >
+                          {tip.surplusDisplay} extra
+                        </span>
+                      </td>
+                      <td>
+                        <strong style={{ color: "#15803d" }}>{tip.suggestedDish}</strong>
+                      </td>
+                      <td style={{ maxWidth: "300px", lineHeight: 1.45 }}>{tip.howToUse}</td>
+                      <td style={{ whiteSpace: "nowrap" }}>
+                        <span
+                          className={
+                            tip.bestFor === "Next Meal"
+                              ? styles.pillGreen
+                              : tip.bestFor === "Future Menu"
+                              ? styles.pillAmber
+                              : styles.pillGray
+                          }
+                        >
+                          {tip.bestFor}
+                        </span>
+                      </td>
+                      <td
+                        style={{
+                          maxWidth: "230px",
+                          fontSize: "0.82rem",
+                          color: "#475569",
+                          lineHeight: 1.4,
+                        }}
+                      >
+                        {tip.storageTip}
+                      </td>
+                    </tr>
                   ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setSurplusLines((prev) =>
-                      prev.length > 1
-                        ? prev.filter((r) => r.id !== row.id)
-                        : [{ ...row, item: "", quantity: "", unit: "kg", unitManuallySet: false }]
-                    )
-                  }
-                  className={styles.removeRowBtn}
-                  title="Remove item"
-                  aria-label="Remove item"
-                >
-                  &times;
-                </button>
-              </div>
-            ))}
-
-            <button
-              type="button"
-              onClick={() => setSurplusLines((prev) => [...prev, createEmptyLine("s")])}
-              className={styles.addRowBtn}
-            >
-              + Add Another Excess Item
-            </button>
-          </div>
-
-          {currentMealDishes.length > 0 && (
-            <div className={styles.chipsWrap}>
-              <span className={styles.chipsLabel}>Quick add surplus:</span>
-              {currentMealDishes.map((dish) => (
-                <button
-                  key={`extra-${dish}`}
-                  type="button"
-                  onClick={() => toggleMenuChip(setSurplusLines, "s", dish)}
-                  className={`${styles.dishChip} ${
-                    isChipSelected(surplusLines, dish) ? styles.dishChipGreenSelected : ""
-                  }`}
-                >
-                  {dish}
-                </button>
-              ))}
+                </tbody>
+              </table>
             </div>
           )}
-        </div>
-
-        {/* Optional Notes */}
-        <div className={styles.fieldGroup}>
-          <label htmlFor="waste-notes" className={styles.fieldLabel}>
-            Kitchen Notes <span className={styles.fieldHint}>(Optional)</span>
-          </label>
-          <input
-            id="waste-notes"
-            type="text"
-            placeholder="e.g. Rainy morning reduced turnout; extra parathas kept covered in kitchen"
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            className={styles.textInput}
-          />
-        </div>
-
-        {formError && <div className={styles.errorBanner}>{formError}</div>}
-
-        <div className={styles.formActions}>
-          {hasAnyInput && (
-            <button
-              type="button"
-              onClick={handleClear}
-              disabled={isAnalyzing}
-              className={styles.btnClear}
-            >
-              Clear
-            </button>
-          )}
-
-          <button type="submit" disabled={isAnalyzing} className={styles.btnSubmit}>
-            <svg
-              width="17"
-              height="17"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.2"
-            >
-              <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" />
-            </svg>
-            {isAnalyzing ? "Analyzing Meal & Menu Tips..." : "Analyze with AI"}
-          </button>
-        </div>
-      </form>
-
-      {/* AI Results */}
-      {analysisResult && (
-        <div className={styles.resultsStack}>
-          {/* People-Fed Board Estimate */}
-          <div className={styles.impactCard}>
-            <div className={styles.impactTopRow}>
-              <div>
-                <div className={styles.impactEyebrow}>
-                  {analysisResult.wastedSummary
-                    ? "Estimated People Who Could Eat Wasted Food"
-                    : "Estimated People Surplus Food Can Serve"}
-                </div>
-                <div className={styles.impactRangeValue}>Approx. {peopleRangeText}</div>
-              </div>
-
-              <div className={styles.impactSubBadgeRow}>
-                <span className={styles.darkPill}>{analysisResult.mealSession}</span>
-                {analysisResult.wastedSummary && (
-                  <span className={styles.darkPill}>
-                    Wasted: {analysisResult.wastedSummary}
-                  </span>
-                )}
-                {analysisResult.surplusSummary && (
-                  <span className={styles.darkPill}>
-                    Surplus: {analysisResult.surplusSummary}
-                  </span>
-                )}
-              </div>
-            </div>
-
-            <div className={styles.boardNoticeBox}>
-              <div>
-                <div className={styles.boardNoticeLabel}>For Dining Hall Notice Board</div>
-                <div className={styles.boardNoticeText}>{analysisResult.boardNotice}</div>
-              </div>
-              <button
-                type="button"
-                onClick={handleCopyBoardNotice}
-                className={styles.btnCopyBoard}
-              >
-                {copiedBoard ? "Copied!" : "Copy Notice"}
-              </button>
-            </div>
-
-            {analysisResult.portionInsight && (
-              <p className={styles.portionReasonText}>{analysisResult.portionInsight}</p>
-            )}
-
-            {analysisResult.surplusPeopleNote && (
-              <div className={styles.surplusExtraNote}>{analysisResult.surplusPeopleNote}</div>
-            )}
-          </div>
-
-          {/* Surplus / Excess Repurposing Tips */}
-          {analysisResult.hasSurplus &&
-            (analysisResult.menuConnections.length > 0 ||
-              analysisResult.surplusTips.length > 0) && (
-              <div className={styles.tipsCard}>
-                <div className={styles.tipsHeaderRow}>
-                  <h2 className={styles.tipsTitle}>
-                    AI Kitchen Tips for Excess / Surplus Food
-                  </h2>
-                  <span className={styles.tipsBadge}>Menu-Matched Reuse Plan</span>
-                </div>
-
-                {analysisResult.menuConnections.length > 0 && (
-                  <div className={styles.menuMatchesGrid}>
-                    {analysisResult.menuConnections.map((conn, idx) => (
-                      <div key={`conn-${idx}`} className={styles.menuMatchBanner}>
-                        <div className={styles.menuMatchHeading}>
-                          Use Surplus {conn.surplusItem} in {conn.targetMenuDish} (
-                          {conn.targetMealSlot})
-                        </div>
-                        <div className={styles.menuMatchBody}>{conn.recommendation}</div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {analysisResult.surplusTips.length > 0 && (
-                  <div className={styles.tipsList}>
-                    {analysisResult.surplusTips.map((tip, idx) => (
-                      <div key={`tip-${idx}`} className={styles.tipItemCard}>
-                        <div className={styles.tipItemHeader}>
-                          <h3 className={styles.tipItemTitle}>{tip.title}</h3>
-                          {tip.menuMatchLabel && (
-                            <span className={styles.tipMenuTag}>{tip.menuMatchLabel}</span>
-                          )}
-                        </div>
-
-                        {tip.whatToAdd.length > 0 && (
-                          <div className={styles.tipSubRow}>
-                            <strong>Add Ingredients:</strong> {tip.whatToAdd.join(" • ")}
-                          </div>
-                        )}
-
-                        {tip.howToMake.length > 0 && (
-                          <ol className={styles.tipStepsList}>
-                            {tip.howToMake.map((step, sIdx) => (
-                              <li key={`step-${idx}-${sIdx}`}>{step}</li>
-                            ))}
-                          </ol>
-                        )}
-
-                        {tip.foodSafety && (
-                          <div className={styles.tipSafetyLine}>
-                            <strong>Food Safety:</strong> {tip.foodSafety}
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-          {analysisResult.savedToDb && (
-            <div className={styles.syncNote}>
-              Saved to database for {managerHallId}.
-            </div>
-          )}
-        </div>
+        </section>
       )}
     </div>
   );

@@ -33,11 +33,14 @@ import {
 } from '../controllers/schedule.controller';
 import {
   getEvaluationAnalytics,
+  getKitchenEntry,
+  getKitchenReuseTips,
   getMlHealth,
   getPollSummary,
   postAttendanceScan,
   postGenerateForecast,
   postKitchenEntry,
+  postKitchenReuseTips,
   postStudentPoll,
 } from '../controllers/forecast.controller';
 import { listDiningHalls, syncDiningHalls } from '../services/diningHallStore';
@@ -51,8 +54,10 @@ import {
 } from '../services/studentStore';
 import {
   addStaffMember,
+  addStaffMemberByManager,
   deleteAllStaffMembers,
   deleteStaffMember,
+  deleteStaffMemberByManager,
   isStaffTokenValidSync,
   listStaffMembers,
   MANAGER_EDITABLE_ROLES,
@@ -87,7 +92,11 @@ import {
   listCalendarEvents,
   upsertCalendarEvent,
 } from '../services/calendarStore';
-import { listAttendanceRecords } from '../services/attendanceStore';
+import {
+  getGateScanBillingSummary,
+  listAttendanceRecords,
+  savePlateBillingRate,
+} from '../services/attendanceStore';
 import {
   createDishSuggestion,
   listDishSuggestions,
@@ -355,6 +364,79 @@ router.get('/manager/staff', async (req: AuthRequest, res) => {
   }
 });
 
+router.post('/manager/staff', async (req: AuthRequest, res) => {
+  try {
+    const tokenCtx = readOptionalTokenContext(req);
+    if (!tokenCtx.tokenValid) {
+      return res.status(401).json({ success: false, message: 'Invalid or expired session.' });
+    }
+
+    const managerUid = tokenCtx.userId || String(req.body?.managerUid || '').trim();
+    const hallHint = tokenCtx.hallHint || String(req.body?.hallHint || '').trim();
+    const created = await addStaffMemberByManager({
+      uid: String(req.body?.uid || ''),
+      name: String(req.body?.name || ''),
+      role: req.body?.role as StaffRoleType,
+      phone: req.body?.phone ? String(req.body.phone) : undefined,
+      salary: req.body?.salary !== undefined ? Number(req.body.salary) : undefined,
+      managerUid,
+      hallHint,
+    });
+
+    realtimeBus.broadcast('staff', 'created', { hallId: created.diningHall });
+    res.status(201).json({
+      success: true,
+      data: {
+        uid: created.uid,
+        name: created.name,
+        role: created.role,
+        diningHall: created.diningHall,
+      },
+    });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to add staff member';
+    const status = message.includes('Access denied') || message.includes('Managers can only')
+      ? 403
+      : 400;
+    res.status(status).json({ success: false, message });
+  }
+});
+
+router.delete('/manager/staff/:uid', async (req: AuthRequest, res) => {
+  try {
+    const tokenCtx = readOptionalTokenContext(req);
+    if (!tokenCtx.tokenValid) {
+      return res.status(401).json({ success: false, message: 'Invalid or expired session.' });
+    }
+
+    const managerUid = tokenCtx.userId || String(req.query.managerUid || req.body?.managerUid || '').trim();
+    const hallHint = tokenCtx.hallHint || String(req.query.hallHint || req.body?.hallHint || '').trim();
+    const targetUid = decodeURIComponent(String(req.params.uid || ''));
+
+    const removed = await deleteStaffMemberByManager({
+      uid: targetUid,
+      managerUid,
+      hallHint,
+    });
+
+    realtimeBus.broadcast('staff', 'deleted', { hallId: removed.diningHall });
+    res.json({
+      success: true,
+      message: `Removed staff member ${removed.removedUid}.`,
+      removedUid: removed.removedUid,
+    });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to remove staff member';
+    const status =
+      message.includes('Access denied') || message.includes('cannot remove')
+        ? 403
+        : message.includes('not found')
+        ? 404
+        : 400;
+    res.status(status).json({ success: false, message });
+  }
+});
+
 router.patch('/manager/staff/:uid/role', async (req: AuthRequest, res) => {
   try {
     const tokenCtx = readOptionalTokenContext(req);
@@ -426,6 +508,43 @@ router.get('/ml/health', getMlHealth);
 router.post('/polls', postStudentPoll);
 router.get('/polls/summary', getPollSummary);
 router.post('/attendance/scan', postAttendanceScan);
+router.get('/attendance/summary', async (req, res) => {
+  try {
+    const hallId = String(req.query.hallId || '').trim();
+    const dateKey = req.query.dateKey ? String(req.query.dateKey).trim() : undefined;
+    const data = await getGateScanBillingSummary(hallId, dateKey);
+    res.json({ success: true, data });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: 'Failed to load gate scan billing summary',
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+});
+router.put('/attendance/rate', async (req, res) => {
+  try {
+    const hallId = String(req.body?.hallId || '').trim();
+    const ratePerPlateInr = Number(req.body?.ratePerPlateInr);
+    if (!hallId || !Number.isFinite(ratePerPlateInr) || ratePerPlateInr < 0) {
+      res.status(400).json({
+        success: false,
+        message: 'Valid hallId and non-negative ratePerPlateInr are required.',
+      });
+      return;
+    }
+    const savedRate = await savePlateBillingRate(hallId, ratePerPlateInr);
+    realtimeBus.broadcast('attendance', 'updated', { hallId });
+    const summary = await getGateScanBillingSummary(hallId, req.body?.dateKey ? String(req.body.dateKey) : undefined);
+    res.json({ success: true, ratePerPlateInr: savedRate, data: summary });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: 'Failed to save agreed per-plate rate',
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+});
 router.get('/attendance', async (req, res) => {
   try {
     const data = await listAttendanceRecords({
@@ -438,7 +557,10 @@ router.get('/attendance', async (req, res) => {
     res.status(500).json({ success: false, message: 'Failed to load meal attendance records', error: String(error) });
   }
 });
+router.get('/kitchen/entry', getKitchenEntry);
 router.post('/kitchen/entry', postKitchenEntry);
+router.get('/kitchen/reuse-tips', getKitchenReuseTips);
+router.post('/kitchen/reuse-tips', postKitchenReuseTips);
 router.post('/forecasts/generate', postGenerateForecast);
 router.get('/forecasts/mape-report', getEvaluationAnalytics);
 router.get('/waste/analysis', getEvaluationAnalytics);

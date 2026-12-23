@@ -262,7 +262,7 @@ export async function getAdminWasteOverview(): Promise<AdminWasteOverviewDTO> {
       .select('hallId scheduleDate plateWasteKg kitchenSurplusKg')
       .lean(),
     WasteLog.find({})
-      .select('hallId scheduleDate totalFoodWastedKg')
+      .select('hallId scheduleDate totalFoodWastedKg mitigationNotes')
       .lean(),
   ]);
 
@@ -317,14 +317,19 @@ export async function getAdminWasteOverview(): Promise<AdminWasteOverviewDTO> {
   }
 
   for (const doc of wasteDocs) {
-    if (String((doc as { mitigationNotes?: string }).mitigationNotes || '') === 'Synced from Kitchen Prep Entry Portal') {
+    const note = String((doc as { mitigationNotes?: string }).mitigationNotes || '');
+    if (note === 'Synced from Kitchen Prep Entry Portal') {
       continue;
     }
     const date = String(doc.scheduleDate || '').slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
     const hall = resolveHallEntry(String(doc.hallId || 'BH-01-M-1'));
     const bucket = ensureBucket(hall.hallId, date);
-    bucket.manualWasteKg += Math.max(0, Number(doc.totalFoodWastedKg) || 0);
+    if (note === 'Synced from Kitchen Prep Entry Portal (Drum Plate Waste)') {
+      bucket.plateWasteKg += Math.max(0, Number(doc.totalFoodWastedKg) || 0);
+    } else {
+      bucket.manualWasteKg += Math.max(0, Number(doc.totalFoodWastedKg) || 0);
+    }
     allDatesSet.add(date);
   }
 

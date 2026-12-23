@@ -123,7 +123,10 @@ export const connectDB = async (): Promise<void> => {
 
   try {
     await mongoose.connect(uri, {
-      serverSelectionTimeoutMS: 3000,
+      serverSelectionTimeoutMS: 15000,
+      connectTimeoutMS: 15000,
+      socketTimeoutMS: 45000,
+      family: 4,
     });
     if (retryTimer) {
       clearTimeout(retryTimer);

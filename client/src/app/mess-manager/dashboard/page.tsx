@@ -16,14 +16,10 @@ import {
   removeMenuOverride,
   CalculatedDateInfo,
 } from "../../student/menu/menuData";
-import { getStoredStaff } from "../staff/staffData";
 import { getApiBaseUrl } from "../../student/menu/menuSyncHelper";
-import { getStoredWaste, getStoredAiBoardSummary } from "../waste/wasteData";
-import {
-  FEEDBACK_STORAGE_KEY,
-  INITIAL_MOCK_FEEDBACKS,
-  StudentFeedback,
-} from "../../mess-admin/feedback/feedbackData";
+import { StudentFeedback } from "../../mess-admin/feedback/feedbackData";
+import { useRealtimeSync } from "@/lib/realtimeSync";
+import MarkdownNotificationBody from "../../../components/MarkdownNotificationBody";
 
 interface MenuNotice {
   notificationId: string;
@@ -34,8 +30,26 @@ interface MenuNotice {
   time: string;
 }
 
+interface GateScanBilling {
+  hallId: string;
+  dateKey: string;
+  monthKey: string;
+  todayTotalScans: number;
+  byMeal: {
+    breakfast: number;
+    lunch: number;
+    snacks: number;
+    dinner: number;
+  };
+  monthTotalScans: number;
+  ratePerPlateInr: number;
+  todayPayableInr: number;
+  monthPayableInr: number;
+}
+
 function getShortCategoryLabel(category: string): string {
   const lower = category.toLowerCase();
+  if (lower.includes("admin updated") || lower.includes("week-")) return "";
   if (lower.includes("north")) return "North";
   if (lower.includes("south")) return "South";
   if (lower.includes("bread")) return "Breads";
@@ -47,6 +61,12 @@ function getShortCategoryLabel(category: string): string {
   return category;
 }
 
+function getCleanSectionHeading(category: string): string {
+  const lower = category.toLowerCase();
+  if (lower.includes("admin updated") || lower.includes("week-")) return "MENU ITEMS";
+  return category.toUpperCase();
+}
+
 function detectDefaultMealId(minutesSinceMidnight: number): MealService["id"] {
   if (minutesSinceMidnight < 630) return "breakfast"; // before 10:30 AM
   if (minutesSinceMidnight < 990) return "lunch"; // 10:30 AM - 04:30 PM
@@ -55,8 +75,8 @@ function detectDefaultMealId(minutesSinceMidnight: number): MealService["id"] {
 }
 
 export default function MessManagerDashboardPage() {
-  const [managerName, setManagerName] = useState("Mr. Ramesh Verma");
-  const [hallId, setHallId] = useState("BH-01-M-1");
+  const [managerName, setManagerName] = useState("Mess Manager");
+  const [hallId, setHallId] = useState("");
 
   // Live clock & selected day/meal state
   const [currentDate, setCurrentDate] = useState<Date | null>(null);
@@ -74,6 +94,21 @@ export default function MessManagerDashboardPage() {
   }>({ kg: 0, extraKg: 0, peopleFed: 0 });
   const [feedbackStats, setFeedbackStats] = useState({ count: 0, avgRating: "0.0" });
   const [menuNotices, setMenuNotices] = useState<MenuNotice[]>([]);
+  const [managerId, setManagerId] = useState("");
+  const [gateBilling, setGateBilling] = useState<GateScanBilling>({
+    hallId: "",
+    dateKey: "",
+    monthKey: "",
+    todayTotalScans: 0,
+    byMeal: { breakfast: 0, lunch: 0, snacks: 0, dinner: 0 },
+    monthTotalScans: 0,
+    ratePerPlateInr: 0,
+    todayPayableInr: 0,
+    monthPayableInr: 0,
+  });
+  const [isEditingRate, setIsEditingRate] = useState(false);
+  const [rateDraft, setRateDraft] = useState("");
+  const [isSavingRate, setIsSavingRate] = useState(false);
 
   // Update Menu Modal State
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState(false);
@@ -82,70 +117,128 @@ export default function MessManagerDashboardPage() {
   const [editSectionsText, setEditSectionsText] = useState("");
   const [editUpdateNote, setEditUpdateNote] = useState("");
 
-  const syncOperationalData = useCallback((targetHallId: string) => {
+  const syncOperationalData = useCallback(async (targetHallId: string, targetManagerId: string) => {
+    const apiBase = getApiBaseUrl();
+    const todayKey = new Date().toISOString().split("T")[0];
+    const token =
+      typeof window !== "undefined"
+        ? sessionStorage.getItem("lpu_mess_jwt") || localStorage.getItem("lpu_mess_jwt")
+        : null;
+
+    // 1. Live Staff count from MongoDB
     try {
-      const prefix = targetHallId.toLowerCase().split("-")[0];
-
-      // Staff metrics
-      const allStaff = getStoredStaff();
-      const hallStaff = allStaff.filter(
-        (s) =>
-          !targetHallId ||
-          s.hallId.toLowerCase() === targetHallId.toLowerCase() ||
-          s.hallId.toLowerCase().includes(prefix)
-      );
-      setStaffCount({
-        total: hallStaff.length,
-        active: hallStaff.filter((s) => s.status === "Active").length,
+      const qs = new URLSearchParams();
+      if (targetManagerId) qs.set("managerUid", targetManagerId);
+      if (targetHallId) qs.set("hallHint", targetHallId);
+      const staffRes = await fetch(`${apiBase}/manager/staff?${qs.toString()}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        cache: "no-store",
       });
-
-      // Food waste today metrics (using AI numbers, never doubling)
-      const todayKey = new Date().toISOString().split("T")[0];
-      const allWaste = getStoredWaste();
-      const todayHallWaste = allWaste.filter(
-        (w) =>
-          w.date === todayKey &&
-          (w.hallId.toLowerCase() === targetHallId.toLowerCase() ||
-            w.hallId.toLowerCase().includes(prefix))
-      );
-      const totalKg = Number(todayHallWaste.reduce((s, w) => s + w.wastedKg, 0).toFixed(1));
-      const totalExtra = Number(todayHallWaste.reduce((s, w) => s + w.extraKg, 0).toFixed(1));
-
-      const aiBoard = getStoredAiBoardSummary();
-      let peopleFed: number | null = null;
-      if (aiBoard && aiBoard.date === todayKey && Math.abs(aiBoard.totalWasteKg - totalKg) < 0.05) {
-        peopleFed = aiBoard.peopleFed;
-      } else if (todayHallWaste.length > 0 && todayHallWaste.every((w) => typeof w.peopleFed === "number")) {
-        peopleFed = todayHallWaste.reduce((s, w) => s + (w.peopleFed || 0), 0);
-      } else if (todayHallWaste.length === 0) {
-        peopleFed = 0;
+      const staffJson = await staffRes.json().catch(() => null);
+      if (staffRes.ok && staffJson?.success && Array.isArray(staffJson.data)) {
+        setStaffCount({
+          total: staffJson.data.length,
+          active: staffJson.data.length,
+        });
+      } else {
+        setStaffCount({ total: 0, active: 0 });
       }
-      setWasteTodayStats({ kg: totalKg, extraKg: totalExtra, peopleFed });
-
-      // Feedback metrics
-      const rawFb = localStorage.getItem(FEEDBACK_STORAGE_KEY);
-      const allFb: StudentFeedback[] = rawFb ? JSON.parse(rawFb) : INITIAL_MOCK_FEEDBACKS;
-      const hallPrefix2 = targetHallId.toLowerCase().split("-").slice(0, 2).join("-");
-      const hallFb = (Array.isArray(allFb) ? allFb : INITIAL_MOCK_FEEDBACKS).filter(
-        (fb) =>
-          fb.hallId.toLowerCase() === targetHallId.toLowerCase() ||
-          fb.hallId.toLowerCase().includes(hallPrefix2) ||
-          fb.hallName.toLowerCase().includes(hallPrefix2)
-      );
-      const avg =
-        hallFb.length > 0
-          ? (hallFb.reduce((s, f) => s + f.overallRating, 0) / hallFb.length).toFixed(1)
-          : "0.0";
-      setFeedbackStats({ count: hallFb.length, avgRating: avg });
     } catch {
-      // Ignore parse issues
+      setStaffCount({ total: 0, active: 0 });
+    }
+
+    // 2. Live Waste today from MongoDB
+    try {
+      const qs = targetHallId ? `?hallId=${encodeURIComponent(targetHallId)}` : "";
+      const wasteRes = await fetch(`${apiBase}/waste${qs}`, { cache: "no-store" });
+      const wasteJson = await wasteRes.json().catch(() => null);
+      if (wasteRes.ok && wasteJson?.success && Array.isArray(wasteJson.data)) {
+        const todayHallWaste = wasteJson.data.filter(
+          (w: { date?: string }) => String(w.date || "").slice(0, 10) === todayKey
+        );
+        const totalKg = Number(
+          todayHallWaste.reduce((s: number, w: { wastedKg?: number }) => s + (Number(w.wastedKg) || 0), 0).toFixed(1)
+        );
+        const totalExtra = Number(
+          todayHallWaste.reduce((s: number, w: { extraKg?: number }) => s + (Number(w.extraKg) || 0), 0).toFixed(1)
+        );
+        setWasteTodayStats({ kg: totalKg, extraKg: totalExtra, peopleFed: null });
+      } else {
+        setWasteTodayStats({ kg: 0, extraKg: 0, peopleFed: null });
+      }
+    } catch {
+      setWasteTodayStats({ kg: 0, extraKg: 0, peopleFed: null });
+    }
+
+    // 3. Live Feedback ratings from MongoDB
+    try {
+      const qs = targetHallId ? `?hallId=${encodeURIComponent(targetHallId)}` : "";
+      const fbRes = await fetch(`${apiBase}/feedbacks${qs}`, { cache: "no-store" });
+      const fbJson = await fbRes.json().catch(() => null);
+      if (fbRes.ok && fbJson?.success && Array.isArray(fbJson.data)) {
+        const list = fbJson.data as StudentFeedback[];
+        const avg =
+          list.length > 0
+            ? (list.reduce((s, f) => s + (Number(f.overallRating) || 0), 0) / list.length).toFixed(1)
+            : "0.0";
+        setFeedbackStats({ count: list.length, avgRating: avg });
+      } else {
+        setFeedbackStats({ count: 0, avgRating: "0.0" });
+      }
+    } catch {
+      setFeedbackStats({ count: 0, avgRating: "0.0" });
+    }
+
+    // 4. Live QR Gate Scans & Plate Billing from MongoDB
+    try {
+      const qs = new URLSearchParams();
+      if (targetHallId) qs.set("hallId", targetHallId);
+      qs.set("dateKey", todayKey);
+      const scanRes = await fetch(`${apiBase}/attendance/summary?${qs.toString()}`, {
+        cache: "no-store",
+      });
+      const scanJson = await scanRes.json().catch(() => null);
+      if (scanRes.ok && scanJson?.success && scanJson.data) {
+        setGateBilling(scanJson.data as GateScanBilling);
+      }
+    } catch {
+      // keep zeroed state on failure
     }
   }, []);
 
+  useRealtimeSync(["staff", "waste", "feedbacks", "notifications", "attendance"], () => {
+    void syncOperationalData(hallId, managerId);
+  });
+
+  const handleSavePlateRate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!hallId) return;
+    const numericRate = Math.max(0, Number(rateDraft) || 0);
+    setIsSavingRate(true);
+    try {
+      const res = await fetch(`${getApiBaseUrl()}/attendance/rate`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          hallId,
+          ratePerPlateInr: numericRate,
+          dateKey: new Date().toISOString().split("T")[0],
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success && json.data) {
+        setGateBilling(json.data as GateScanBilling);
+        setIsEditingRate(false);
+      }
+    } finally {
+      setIsSavingRate(false);
+    }
+  };
+
   useEffect(() => {
     let active = true;
-    let resolvedHall = "BH-01-M-1";
-    let resolvedId = "MM-101";
+    let resolvedHall = "";
+    let resolvedId = "";
 
     const init = async () => {
       await Promise.resolve();
@@ -156,7 +249,10 @@ export default function MessManagerDashboardPage() {
         const storedId = localStorage.getItem("lpu_user_id");
         const storedHall = localStorage.getItem("lpu_user_hall_id");
         if (storedName) setManagerName(storedName);
-        if (storedId) resolvedId = storedId;
+        if (storedId) {
+          resolvedId = storedId;
+          setManagerId(storedId);
+        }
         if (storedHall) {
           setHallId(storedHall);
           resolvedHall = storedHall;
@@ -173,14 +269,15 @@ export default function MessManagerDashboardPage() {
         setHasSetInitialMealTab(true);
       }
 
-      syncOperationalData(resolvedHall);
+      void syncOperationalData(resolvedHall, resolvedId);
 
-      // Fetch Menu Update announcements
+      // Fetch real Menu Update announcements from MongoDB
       try {
         const res = await fetch(
           `${getApiBaseUrl()}/notifications?role=Mess Manager&hallId=${encodeURIComponent(
             resolvedHall
-          )}&userId=${encodeURIComponent(resolvedId)}`
+          )}&userId=${encodeURIComponent(resolvedId)}`,
+          { cache: "no-store" }
         );
         const json = await res.json();
         if (active && json.success && Array.isArray(json.data)) {
@@ -194,27 +291,9 @@ export default function MessManagerDashboardPage() {
           return;
         }
       } catch {
-        // Fallback notices if backend offline
+        // leave empty on failure
       }
-      if (!active) return;
-      setMenuNotices([
-        {
-          notificationId: "ntf-menu-1",
-          title: "Seasonal Vegetable Menu Rotation Active",
-          body: "Week 2 (Monday-2) with Nov–Feb seasonal vegetables & winter coffee service is active across all counters.",
-          category: "menu",
-          senderName: "Dr. Rajesh Banerjee (Mess Admin)",
-          time: "Today, 09:00 AM",
-        },
-        {
-          notificationId: "ntf-menu-2",
-          title: "Dinner Counter Preparation Guideline",
-          body: "Keep North Indian & South Indian counters stocked cleanly during peak 8:00 PM – 9:00 PM rush.",
-          category: "timing",
-          senderName: "Central Mess Office",
-          time: "Today, 11:30 AM",
-        },
-      ]);
+      if (active) setMenuNotices([]);
     };
     void init();
 
@@ -223,7 +302,9 @@ export default function MessManagerDashboardPage() {
     }, 30000);
 
     const handleMenuSync = () => setMenuVersion((v) => v + 1);
-    const handleOpsSync = () => syncOperationalData(resolvedHall);
+    const handleOpsSync = () => {
+      void syncOperationalData(resolvedHall, resolvedId);
+    };
 
     window.addEventListener("messMenuUpdated", handleMenuSync);
     window.addEventListener("kitchenStaffUpdated", handleOpsSync);
@@ -457,11 +538,7 @@ export default function MessManagerDashboardPage() {
                   <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
                 </svg>
               </div>
-              <span className={styles.kpiSubText}>
-                {wasteTodayStats.peopleFed !== null
-                  ? `AI: ${wasteTodayStats.peopleFed} meals lost`
-                  : "Run AI Analysis"}
-              </span>
+              <span className={styles.kpiSubText}>Today</span>
             </div>
             <div>
               <div className={styles.kpiValue}>{wasteTodayStats.kg} kg</div>
@@ -483,6 +560,30 @@ export default function MessManagerDashboardPage() {
               <div className={styles.kpiLabel}>Dining Hall Rating</div>
             </div>
           </Link>
+
+          <a href="#gate-scan-billing" className={styles.kpiCard}>
+            <div className={styles.kpiTopRow}>
+              <div className={`${styles.kpiIconBox} ${styles.kpiIconGreen}`}>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1">
+                  <rect x="3" y="3" width="7" height="7" />
+                  <rect x="14" y="3" width="7" height="7" />
+                  <rect x="3" y="14" width="7" height="7" />
+                  <path d="M14 14h3v3h-3zM20 14v3h-3M14 20h6" />
+                </svg>
+              </div>
+              <span className={styles.kpiSubText}>
+                {gateBilling.ratePerPlateInr > 0
+                  ? `₹${gateBilling.todayPayableInr.toLocaleString("en-IN")}`
+                  : "Set rate"}
+              </span>
+            </div>
+            <div>
+              <div className={styles.kpiValue}>
+                {gateBilling.todayTotalScans.toLocaleString("en-IN")}
+              </div>
+              <div className={styles.kpiLabel}>QR Gate Scans Today</div>
+            </div>
+          </a>
         </div>
 
         {/* Main 2-Column Workspace */}
@@ -645,28 +746,216 @@ export default function MessManagerDashboardPage() {
 
                 {/* Dish Categories & Cards */}
                 <div className={styles.menuSectionsContainer}>
-                  {activeMeal.sections.map((sec) => (
-                    <div key={sec.category} className={styles.sectionBlock}>
-                      <h3 className={styles.sectionTitle}>{sec.category.toUpperCase()}</h3>
-                      <div className={styles.dishCardsGrid}>
-                        {sec.items.map((dish, idx) => (
-                          <div key={`${dish}-${idx}`} className={styles.dishCard}>
-                            <span className={styles.dishCategoryPill}>
-                              {getShortCategoryLabel(sec.category)}
-                            </span>
-                            <span className={styles.dishCardTitle}>{dish}</span>
-                          </div>
-                        ))}
+                  {activeMeal.sections.map((sec) => {
+                    const shortLabel = getShortCategoryLabel(sec.category);
+                    return (
+                      <div key={sec.category} className={styles.sectionBlock}>
+                        <h3 className={styles.sectionTitle}>
+                          {getCleanSectionHeading(sec.category)}
+                        </h3>
+                        <div className={styles.dishCardsGrid}>
+                          {sec.items.map((dish, idx) => (
+                            <div key={`${dish}-${idx}`} className={styles.dishCard}>
+                              {shortLabel && (
+                                <span className={styles.dishCategoryPill}>{shortLabel}</span>
+                              )}
+                              <span className={styles.dishCardTitle}>{dish}</span>
+                            </div>
+                          ))}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </section>
             )}
           </div>
 
-          {/* Right Column: Menu Updates Notices, Wastage Snapshot & Quick Links */}
+          {/* Right Column: Gate Scan Billing, Menu Updates Notices, Wastage Snapshot & Quick Links */}
           <div className={styles.rightColumn}>
+            {/* Gate Scans & Per-Plate Payout Card */}
+            <section
+              id="gate-scan-billing"
+              className={styles.sideCard}
+              aria-label="QR Gate Scans and Plate Billing"
+            >
+              <div className={styles.sideCardHeader}>
+                <h3 className={styles.sideCardTitle}>Gate Scans &amp; Payout</h3>
+                {!isEditingRate && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRateDraft(
+                        gateBilling.ratePerPlateInr > 0
+                          ? String(gateBilling.ratePerPlateInr)
+                          : ""
+                      );
+                      setIsEditingRate(true);
+                    }}
+                    className={styles.sideCardLink}
+                    style={{
+                      background: "none",
+                      border: "none",
+                      padding: 0,
+                      cursor: "pointer",
+                      font: "inherit",
+                    }}
+                  >
+                    {gateBilling.ratePerPlateInr > 0 ? "Edit Rate" : "Set Rate/Plate"}
+                  </button>
+                )}
+              </div>
+
+              {isEditingRate && (
+                <form
+                  onSubmit={handleSavePlateRate}
+                  style={{
+                    display: "flex",
+                    gap: "0.45rem",
+                    marginBottom: "0.85rem",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="₹ per plate (e.g. 50)"
+                    value={rateDraft}
+                    onChange={(e) => {
+                      const cleaned = e.target.value.replace(/[^\d.]/g, "");
+                      const parts = cleaned.split(".");
+                      setRateDraft(
+                        parts.length <= 1 ? cleaned : `${parts[0]}.${parts.slice(1).join("")}`
+                      );
+                    }}
+                    className={styles.formInput}
+                    style={{ flex: 1, minWidth: "130px", padding: "0.42rem 0.65rem" }}
+                  />
+                  <button
+                    type="submit"
+                    disabled={isSavingRate}
+                    style={{
+                      padding: "0.44rem 0.85rem",
+                      borderRadius: "8px",
+                      border: "none",
+                      backgroundColor: "#f36f21",
+                      color: "#ffffff",
+                      fontWeight: 700,
+                      fontSize: "0.8rem",
+                      cursor: "pointer",
+                    }}
+                  >
+                    {isSavingRate ? "..." : "Save"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingRate(false)}
+                    style={{
+                      padding: "0.44rem 0.7rem",
+                      borderRadius: "8px",
+                      border: "1px solid #cbd5e1",
+                      backgroundColor: "#ffffff",
+                      color: "#475569",
+                      fontWeight: 600,
+                      fontSize: "0.8rem",
+                      cursor: "pointer",
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </form>
+              )}
+
+              <div
+                style={{
+                  backgroundColor: "#f0fdf4",
+                  border: "1px solid #bbf7d0",
+                  borderRadius: "12px",
+                  padding: "1.05rem 1.15rem",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "0.7rem",
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.87rem" }}>
+                  <span style={{ color: "#166534", fontWeight: 600 }}>Today&apos;s Gate Scans</span>
+                  <strong style={{ color: "#0f172a" }}>
+                    {gateBilling.todayTotalScans.toLocaleString("en-IN")} plates
+                  </strong>
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.87rem" }}>
+                  <span style={{ color: "#166534", fontWeight: 600 }}>Agreed Rate / Plate</span>
+                  <strong style={{ color: "#0f172a" }}>
+                    ₹{gateBilling.ratePerPlateInr.toLocaleString("en-IN")}
+                  </strong>
+                </div>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    fontSize: "0.96rem",
+                    borderTop: "1px solid #bbf7d0",
+                    paddingTop: "0.7rem",
+                  }}
+                >
+                  <span style={{ color: "#14532d", fontWeight: 700 }}>Today&apos;s Payable</span>
+                  <strong style={{ color: "#15803d", fontSize: "1.08rem" }}>
+                    ₹{gateBilling.todayPayableInr.toLocaleString("en-IN")}
+                  </strong>
+                </div>
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(4, 1fr)",
+                    gap: "0.45rem",
+                    paddingTop: "0.2rem",
+                  }}
+                >
+                  {[
+                    { label: "Bfast", value: gateBilling.byMeal.breakfast },
+                    { label: "Lunch", value: gateBilling.byMeal.lunch },
+                    { label: "Snacks", value: gateBilling.byMeal.snacks },
+                    { label: "Dinner", value: gateBilling.byMeal.dinner },
+                  ].map((m) => (
+                    <div
+                      key={m.label}
+                      style={{
+                        backgroundColor: "#ffffff",
+                        border: "1px solid #dcfce7",
+                        borderRadius: "8px",
+                        padding: "0.35rem 0.25rem",
+                        textAlign: "center",
+                        fontSize: "0.72rem",
+                      }}
+                    >
+                      <div style={{ color: "#64748b", fontWeight: 600 }}>{m.label}</div>
+                      <div style={{ color: "#0f172a", fontWeight: 750, marginTop: "0.1rem" }}>
+                        {m.value}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    fontSize: "0.82rem",
+                    color: "#475569",
+                    borderTop: "1px dashed #bbf7d0",
+                    paddingTop: "0.6rem",
+                  }}
+                >
+                  <span>This Month Total</span>
+                  <strong style={{ color: "#1e293b" }}>
+                    {gateBilling.monthTotalScans.toLocaleString("en-IN")} plates · ₹
+                    {gateBilling.monthPayableInr.toLocaleString("en-IN")}
+                  </strong>
+                </div>
+              </div>
+            </section>
+
             {/* Recent Menu Updates & Directives */}
             <section className={styles.sideCard} aria-label="Menu Updates and Directives">
               <div className={styles.sideCardHeader}>
@@ -677,22 +966,30 @@ export default function MessManagerDashboardPage() {
               </div>
 
               <div className={styles.noticeList}>
-                {menuNotices.map((notice) => (
-                  <div key={notice.notificationId} className={styles.noticeItem}>
-                    <h4 className={styles.noticeTitle}>{notice.title}</h4>
-                    <p className={styles.noticeBody}>{notice.body}</p>
-                    <div className={styles.noticeMeta}>
-                      {notice.senderName} • {notice.time}
+                {menuNotices.length === 0 ? (
+                  <p style={{ margin: 0, fontSize: "0.84rem", color: "#64748b" }}>
+                    No recent notices yet.
+                  </p>
+                ) : (
+                  menuNotices.map((notice) => (
+                    <div key={notice.notificationId} className={styles.noticeItem}>
+                      <h4 className={styles.noticeTitle}>{notice.title}</h4>
+                      <div className={styles.noticeBody}>
+                        <MarkdownNotificationBody content={notice.body} />
+                      </div>
+                      <div className={styles.noticeMeta}>
+                        {notice.senderName} • {notice.time}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
             </section>
 
             {/* Food Wastage & AI Feeding Impact Snapshot */}
             <section className={styles.sideCard} aria-label="Food Wastage AI Summary">
               <div className={styles.sideCardHeader}>
-                <h3 className={styles.sideCardTitle}>Today&apos;s Waste &amp; AI Impact</h3>
+                <h3 className={styles.sideCardTitle}>Today&apos;s Waste Summary</h3>
                 <Link href="/mess-manager/waste" prefetch={true} className={styles.sideCardLink}>
                   Open Tracker &rarr;
                 </Link>
@@ -700,19 +997,11 @@ export default function MessManagerDashboardPage() {
 
               <div className={styles.wasteSnapshotBox}>
                 <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.86rem" }}>
-                  <span style={{ color: "#9a3412", fontWeight: 600 }}>Food Wasted Today:</span>
+                  <span style={{ color: "#9a3412", fontWeight: 600 }}>Plate Waste Today:</span>
                   <strong style={{ color: "#dc2626" }}>{wasteTodayStats.kg} kg</strong>
                 </div>
                 <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.86rem" }}>
-                  <span style={{ color: "#9a3412", fontWeight: 600 }}>AI People Could Eat:</span>
-                  <strong style={{ color: "#b45309" }}>
-                    {wasteTodayStats.peopleFed !== null
-                      ? `${wasteTodayStats.peopleFed} People`
-                      : "Pending AI Calc"}
-                  </strong>
-                </div>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.86rem" }}>
-                  <span style={{ color: "#9a3412", fontWeight: 600 }}>Extra Food Prepared:</span>
+                  <span style={{ color: "#9a3412", fontWeight: 600 }}>Unserved Extra Today:</span>
                   <strong style={{ color: "#047857" }}>{wasteTodayStats.extraKg} kg</strong>
                 </div>
               </div>
@@ -727,7 +1016,7 @@ export default function MessManagerDashboardPage() {
                 <Link href="/mess-manager/waste" prefetch={true} className={styles.quickActionTile}>
                   <span>🥗 Log Food Waste</span>
                   <span style={{ fontSize: "0.72rem", color: "#64748b", fontWeight: 500 }}>
-                    + AI Chef Repurpose
+                    Surplus &amp; Reuse Tips
                   </span>
                 </Link>
                 <Link href="/mess-manager/staff" prefetch={true} className={styles.quickActionTile}>
@@ -739,7 +1028,7 @@ export default function MessManagerDashboardPage() {
                 <Link href="/mess-manager/feedback" prefetch={true} className={styles.quickActionTile}>
                   <span>💬 Student Reviews</span>
                   <span style={{ fontSize: "0.72rem", color: "#64748b", fontWeight: 500 }}>
-                    Reply to {hallId}
+                    Reply to {hallId || "your hall"}
                   </span>
                 </Link>
                 <Link href="/mess-manager/notifications" prefetch={true} className={styles.quickActionTile}>

@@ -7,7 +7,7 @@ import mongoose from 'mongoose';
  */
 export async function ensureMongoConnected(
   context = 'database operation',
-  waitMs = 4000
+  waitMs = 12000
 ): Promise<void> {
   if (mongoose.connection.readyState === 1) return;
 

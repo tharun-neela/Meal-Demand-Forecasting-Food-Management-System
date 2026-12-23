@@ -56,11 +56,11 @@ export function generateQRMatrix(text: string): boolean[][] {
     hash |= 0;
   }
 
-  // 4. Fill data modules deterministically
-  let bitCounter = 0;
-  for (let c = size - 1; c >= 0; c--) {
-    for (let r = 0; r < size; r++) {
-      // Reserved zones
+  // 4. Fill data modules deterministically with a proper avalanche hash
+  // (looks like a real square QR pattern, intentionally non-scannable until Admin uploads one)
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      // Reserved zones (finder patterns + white separators + timing + alignment)
       const inFinderTL = r <= 7 && c <= 7;
       const inFinderTR = r <= 7 && c >= 17;
       const inFinderBL = r >= 17 && c <= 7;
@@ -68,9 +68,11 @@ export function generateQRMatrix(text: string): boolean[][] {
       const inAlign = r >= 16 && r <= 20 && c >= 16 && c <= 20;
 
       if (!inFinderTL && !inFinderTR && !inFinderBL && !inTiming && !inAlign) {
-        const bit = ((hash ^ (r * 33 + c * 19) ^ (bitCounter * 7)) & 1) === 1;
-        matrix[r][c] = bit;
-        bitCounter++;
+        let h = Math.imul(hash ^ Math.imul(r + 1, 0x9e3779b1) ^ Math.imul(c + 1, 0x85ebca6b), 0xc2b2ae35);
+        h ^= h >>> 15;
+        h = Math.imul(h, 0x2c1b3c6d);
+        h ^= h >>> 12;
+        matrix[r][c] = (h & 1) === 1;
       }
     }
   }

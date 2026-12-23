@@ -5,10 +5,7 @@ import Image from "next/image";
 import styles from "./managerFeedback.module.css";
 import {
   StudentFeedback,
-  MealType,
   FeedbackStatus,
-  FEEDBACK_STORAGE_KEY,
-  INITIAL_MOCK_FEEDBACKS,
   fetchFeedbacksFromDb,
   updateFeedbackInDb,
 } from "../../mess-admin/feedback/feedbackData";
@@ -16,9 +13,9 @@ import { useRealtimeSync } from "../../../lib/realtimeSync";
 
 export default function MessManagerFeedbackPage() {
   const [feedbacks, setFeedbacks] = useState<StudentFeedback[]>([]);
-  const [managerHallId, setManagerHallId] = useState("BH-01-M-1");
-  const [managerHallName, setManagerHallName] = useState("BH-01 Mess");
-  const [managerName, setManagerName] = useState("Mr. Ramesh Verma");
+  const [managerHallId, setManagerHallId] = useState("");
+  const [managerHallName, setManagerHallName] = useState("My Dining Hall");
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // Filter & Search states
   const [searchQuery, setSearchQuery] = useState("");
@@ -35,27 +32,12 @@ export default function MessManagerFeedbackPage() {
 
   const refreshManagerFeedbacks = useCallback(async () => {
     try {
+      setLoadError(null);
       const dbList = await fetchFeedbacksFromDb();
       setFeedbacks(dbList);
-      try {
-        localStorage.setItem(FEEDBACK_STORAGE_KEY, JSON.stringify(dbList));
-      } catch {
-        // ignore storage quota errors
-      }
     } catch {
-      try {
-        const raw = localStorage.getItem(FEEDBACK_STORAGE_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed)) {
-            setFeedbacks(parsed);
-            return;
-          }
-        }
-      } catch {
-        // fallback below
-      }
-      setFeedbacks(INITIAL_MOCK_FEEDBACKS);
+      setFeedbacks([]);
+      setLoadError("Unable to load student reviews right now.");
     }
   }, []);
 
@@ -70,11 +52,9 @@ export default function MessManagerFeedbackPage() {
       await Promise.resolve();
       if (!active) return;
       try {
-        const storedName = localStorage.getItem("lpu_user_name");
         const storedHall = localStorage.getItem("lpu_user_hall_id");
         const storedHallName = localStorage.getItem("lpu_user_hall_name");
 
-        if (storedName) setManagerName(storedName);
         if (storedHall) {
           setManagerHallId(storedHall);
           if (storedHallName) {
@@ -85,6 +65,8 @@ export default function MessManagerFeedbackPage() {
               setManagerHallName(
                 `${match[1].toUpperCase()}-${String(Number(match[2])).padStart(2, "0")} Mess`
               );
+            } else {
+              setManagerHallName(storedHall);
             }
           }
         }
@@ -99,23 +81,21 @@ export default function MessManagerFeedbackPage() {
     };
   }, [refreshManagerFeedbacks]);
 
-  // Save back to localStorage
   const saveFeedbacks = useCallback((updated: StudentFeedback[]) => {
     setFeedbacks(updated);
     try {
-      localStorage.setItem(FEEDBACK_STORAGE_KEY, JSON.stringify(updated));
       window.dispatchEvent(new Event("studentFeedbackUpdated"));
-    } catch (err) {
-      console.error("Failed to save feedback update:", err);
+    } catch {
+      // ignore
     }
   }, []);
 
   // Filter feedbacks for this manager's dining hall
   const hallFeedbacks = useMemo(() => {
-    if (selectedHallFilter === "all") return feedbacks;
+    if (selectedHallFilter === "all" || !managerHallId) return feedbacks;
 
-    // Match by exact hallId, or prefix like "bh-01", or hallName
-    const hallPrefix = managerHallId.toLowerCase().split("-")[0] + "-" + managerHallId.toLowerCase().split("-")[1];
+    const parts = managerHallId.toLowerCase().split("-");
+    const hallPrefix = parts.length >= 2 ? `${parts[0]}-${parts[1]}` : managerHallId.toLowerCase();
     return feedbacks.filter((fb) => {
       const idMatch =
         fb.hallId.toLowerCase() === managerHallId.toLowerCase() ||
@@ -266,6 +246,21 @@ export default function MessManagerFeedbackPage() {
       </div>
 
       {/* Controls Bar */}
+      {loadError && (
+        <div
+          style={{
+            padding: "0.75rem 1rem",
+            backgroundColor: "#fef2f2",
+            borderLeft: "4px solid #ef4444",
+            borderRadius: "0 8px 8px 0",
+            color: "#991b1b",
+            fontSize: "0.85rem",
+            fontWeight: 600,
+          }}
+        >
+          {loadError}
+        </div>
+      )}
       <div className={styles.controlsBar}>
         <div className={styles.searchBox}>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#64748b" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -360,7 +355,8 @@ export default function MessManagerFeedbackPage() {
                     <div className={styles.studentDetails}>
                       <span className={styles.studentNameText}>{fb.studentName}</span>
                       <span className={styles.studentSubText}>
-                        Roll No: {fb.studentId} • {fb.studentHostel || "Boys Hostel"} • {fb.hallName}
+                        Roll No: {fb.studentId}
+                        {fb.studentHostel ? ` • ${fb.studentHostel}` : ""} • {fb.hallName}
                       </span>
                     </div>
                   </div>

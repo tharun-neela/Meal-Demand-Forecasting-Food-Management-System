@@ -139,9 +139,9 @@ export default function MessManagerLayout({
 }) {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
-  const [managerName, setManagerName] = useState("Mr. Ramesh Verma");
-  const [, setManagerId] = useState("MM-101");
-  const [hallId, setHallId] = useState("BH-01-M-1");
+  const [managerName, setManagerName] = useState("Mess Manager");
+  const [, setManagerId] = useState("");
+  const [hallId, setHallId] = useState("");
 
   const pathname = usePathname();
   const router = useRouter();
@@ -156,7 +156,15 @@ export default function MessManagerLayout({
         headers: { Authorization: `Bearer ${token}` },
         cache: "no-store",
       });
-      if (res.status === 401) {
+      if (res.ok) {
+        const meJson = await res.json().catch(() => null);
+        const user = meJson?.user || meJson?.data;
+        if (user) {
+          if (user.name) setManagerName(String(user.name));
+          if (user.userId || user.id) setManagerId(String(user.userId || user.id));
+          if (user.diningHallId || user.hallId) setHallId(String(user.diningHallId || user.hallId));
+        }
+      } else if (res.status === 401) {
         sessionStorage.removeItem("lpu_mess_jwt");
         localStorage.removeItem("lpu_mess_jwt");
         localStorage.removeItem("lpu_mess_remember");
@@ -198,8 +206,8 @@ export default function MessManagerLayout({
       } catch {
         // localStorage may fail in restricted mode
       }
+      if (!cancelled) await verifyActiveSession();
     })();
-    void verifyActiveSession();
     const timer = setTimeout(() => {
       for (const group of MANAGER_NAV_GROUPS) {
         for (const item of group.items) {
@@ -225,7 +233,7 @@ export default function MessManagerLayout({
     if (pathname.includes("/dashboard")) return "Mess Manager Dashboard";
     if (pathname.includes("/forecast")) return "ML Demand Forecast & Prep Analytics";
     if (pathname.includes("/staff")) return "Staff & Roles";
-    if (pathname.includes("/waste")) return "Food Wastage & AI Menu Awareness";
+    if (pathname.includes("/waste")) return "Food Wastage & AI";
     if (pathname.includes("/feedback")) return "Student Feedbacks & Reviews";
     if (pathname.includes("/notifications")) return "Notifications & Announcements";
     if (pathname.includes("/qr-code")) return "Mess Entrance QR Code";
@@ -268,7 +276,7 @@ export default function MessManagerLayout({
                 <div className={styles.profileMetaText}>
                   <span className={styles.profileAdminName}>{managerName}</span>
                   <span className={styles.profileAdminRole}>
-                    Mess Manager ({hallId})
+                    Mess Manager{hallId ? ` (${hallId})` : ""}
                   </span>
                 </div>
               )}

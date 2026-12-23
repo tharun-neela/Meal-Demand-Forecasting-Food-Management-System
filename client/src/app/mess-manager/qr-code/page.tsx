@@ -3,30 +3,29 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import styles from "./qrCode.module.css";
 import {
-  DEFAULT_DINING_HALLS,
   DiningHall,
   fetchAndSyncDiningHallsFromServer,
   findDiningHallForManager,
-  loadDiningHalls,
 } from "../../mess-admin/dining-halls/diningHallsData";
 import QRCodeDisplay, {
   downloadQRCodeImage,
 } from "../../mess-admin/dining-halls/QRCodeDisplay";
 
 export default function ManagerMessQrPage() {
-  const [halls, setHalls] = useState<DiningHall[]>(DEFAULT_DINING_HALLS);
-  const [managerHallHint, setManagerHallHint] = useState<string>("BH-01-M-1");
+  const [halls, setHalls] = useState<DiningHall[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [managerHallHint, setManagerHallHint] = useState<string>("");
   const [managerId, setManagerId] = useState<string>("");
   const [managerName, setManagerName] = useState<string>("");
 
   const syncFromSources = useCallback(async (fetchServer = true) => {
     await Promise.resolve();
 
-    let storedHall = "BH-01-M-1";
+    let storedHall = "";
     let storedId = "";
     let storedName = "";
     try {
-      storedHall = localStorage.getItem("lpu_user_hall_id") || "BH-01-M-1";
+      storedHall = localStorage.getItem("lpu_user_hall_id") || "";
       storedId = localStorage.getItem("lpu_user_id") || "";
       storedName = localStorage.getItem("lpu_user_name") || "";
     } catch {
@@ -37,12 +36,15 @@ export default function ManagerMessQrPage() {
     setManagerId(storedId);
     setManagerName(storedName);
 
-    const localList = loadDiningHalls();
-    setHalls(localList);
-
     if (fetchServer) {
-      const nextList = await fetchAndSyncDiningHallsFromServer();
-      setHalls(nextList);
+      try {
+        const nextList = await fetchAndSyncDiningHallsFromServer();
+        setHalls(nextList);
+      } catch {
+        setHalls([]);
+      } finally {
+        setIsLoading(false);
+      }
     }
   }, []);
 
@@ -75,6 +77,18 @@ export default function ManagerMessQrPage() {
       ) || halls[0]
     );
   }, [halls, managerHallHint, managerId, managerName]);
+
+  if (isLoading) {
+    return (
+      <div className={styles.pageContainer}>
+        <div className={styles.topBarCard}>
+          <div className={styles.titleBlock}>
+            <h2>Loading Dining Hall...</h2>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (!activeHall) {
     return (

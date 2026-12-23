@@ -35,9 +35,9 @@ export default function MessManagerNotificationsPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Manager identity from localStorage
-  const [managerId, setManagerId] = useState("MM-101");
-  const [managerName, setManagerName] = useState("Mr. Ramesh Verma");
-  const [hallId, setHallId] = useState("BH-01-M-1");
+  const [managerId, setManagerId] = useState("");
+  const [managerName, setManagerName] = useState("Mess Manager");
+  const [hallId, setHallId] = useState("");
 
   // Form State
   const [formTitle, setFormTitle] = useState("");
@@ -70,8 +70,8 @@ export default function MessManagerNotificationsPage() {
       await Promise.resolve();
       if (!active) return;
 
-      let resolvedId = "MM-101";
-      let resolvedHall = "BH-01-M-1";
+      let resolvedId = "";
+      let resolvedHall = "";
       try {
         const storedId = localStorage.getItem("lpu_user_id");
         const storedName = localStorage.getItem("lpu_user_name");

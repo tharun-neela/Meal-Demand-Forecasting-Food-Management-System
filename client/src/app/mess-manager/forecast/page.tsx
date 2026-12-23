@@ -1,31 +1,43 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import styles from "./managerForecast.module.css";
 import { getEffectiveMenuForDate, MealService } from "../../student/menu/menuData";
 import { getApiBaseUrl } from "../../student/menu/menuSyncHelper";
 import { useRealtimeSync } from "@/lib/realtimeSync";
+import {
+  detectDishUnit,
+  formatPerStudentServing,
+  formatQtyWithUnit,
+  MeasureUnit,
+  normalizeMeasureUnit,
+} from "@/lib/dishUnits";
 
 interface DishPrepPlan {
   dishName: string;
+  unit?: MeasureUnit;
+  comboNote?: string;
+  perHeadQty?: number;
+  predictedQty?: number;
   popularity?: "Popular" | "Regular" | "Less Popular";
   perStudentGrams?: number;
   foodQuantityPerHeadKg: number;
   predictedFoodKg: number;
-  tasteSignal: "LIKED" | "NEUTRAL" | "DISLIKED";
+  tasteSignal: "LIKED" | "NEUTRAL" | "DISLIKED" | "NO_DATA";
+  avgPlateWastePct?: number;
+  historicalSampleCount?: number;
 }
 
 interface ForecastResponseData {
-  calendarContext?: {
-    dayType: string;
-    calendarDetectedDayType: string;
-    eventTitles: string[];
+  modelSource?: "LLM_BOT" | "PYTHON_ML" | "FALLBACK_LOCAL" | "NO_DATA" | "ACTUAL_ONLY";
+  marginBreakdown?: {
+    learnedP90Margin: number;
+    safetyMarginPct: number;
+    manualBufferStudents: number;
+    totalMargin: number;
   };
-  previousContext?: {
-    hasPreviousRecord: boolean;
-    previousDate: string | null;
-    previousWastageKg: number;
-    previousArrivedStudents: number;
+  analytics?: {
+    qrScanCount: number;
   };
   pollSummary: {
     registeredStudents: number;
@@ -33,9 +45,6 @@ interface ForecastResponseData {
     pollNotSureCount: number;
     pollNoCount: number;
     noResponseCount: number;
-    dbPollYesCount?: number;
-    dbPollNotSureCount?: number;
-    dbPollNoCount?: number;
   };
   prediction: {
     hallId: string;
@@ -47,13 +56,6 @@ interface ForecastResponseData {
   };
 }
 
-interface WastageEntryRow {
-  dishName: string;
-  foodMadeKg: number;
-  kitchenSurplusKg: number;
-  plateWasteKg: number;
-}
-
 interface HallOption {
   hallId: string;
   name: string;
@@ -62,28 +64,13 @@ interface HallOption {
 
 type MealSlot = "BREAKFAST" | "LUNCH" | "SNACKS" | "DINNER";
 
-const DEFAULT_HALL_OPTIONS: HallOption[] = [
-  { hallId: "BH-01-M-1", name: "BH-01 Mess", registered: 1500 },
-  { hallId: "BH-02-M-1", name: "BH-02 Mess", registered: 1200 },
-  { hallId: "BH-03-M-1", name: "BH-03 Mess", registered: 1100 },
-  { hallId: "BH-04-M-1", name: "BH-04 Mess", registered: 1950 },
-  { hallId: "BH-05-M-1", name: "BH-05 Mess", registered: 1400 },
-];
-
-const MEAL_LABELS: Record<MealSlot, string> = {
-  BREAKFAST: "Breakfast",
-  LUNCH: "Lunch",
-  SNACKS: "Snacks",
-  DINNER: "Dinner",
-};
-
 function toCanonicalHallId(raw?: string | null): string {
   const clean = String(raw || "").trim().toUpperCase();
   const match = clean.match(/BH-?0*(\d+)/);
   if (match) {
     return `BH-${match[1].padStart(2, "0")}-M-1`;
   }
-  return clean || "BH-01-M-1";
+  return clean;
 }
 
 function getDefaultMealSlot(): MealSlot {
@@ -95,10 +82,10 @@ function getDefaultMealSlot(): MealSlot {
 }
 
 function extractMenuDishes(dateStr: string, mealSlot: MealSlot): string[] {
-  if (!dateStr) return ["Dal Makhani", "Jeera Rice", "Roti", "Boondi Raita"];
+  if (!dateStr) return [];
   const [y, m, d] = dateStr.split("-").map(Number);
   if (isNaN(y) || isNaN(m) || isNaN(d)) {
-    return ["Dal Makhani", "Jeera Rice", "Roti", "Boondi Raita"];
+    return [];
   }
   const info = getEffectiveMenuForDate(new Date(y, m - 1, d));
   const mealKey = mealSlot.toLowerCase() as MealService["id"];
@@ -110,36 +97,42 @@ function extractMenuDishes(dateStr: string, mealSlot: MealSlot): string[] {
       flatDishes.push(item);
     }
   }
-  return flatDishes.length > 0
-    ? flatDishes.slice(0, 6)
-    : ["Dal Makhani", "Jeera Rice", "Roti", "Boondi Raita"];
+  return flatDishes.slice(0, 10);
+}
+
+function sanitizeIntegerInput(raw: string): string {
+  return raw.replace(/[^\d]/g, "");
+}
+
+function sanitizeDecimalInput(raw: string): string {
+  const cleaned = raw.replace(/[^\d.]/g, "");
+  const parts = cleaned.split(".");
+  if (parts.length <= 1) return cleaned;
+  return `${parts[0]}.${parts.slice(1).join("")}`;
 }
 
 export default function MessManagerForecastPage() {
-  const [hallOptions, setHallOptions] = useState<HallOption[]>(DEFAULT_HALL_OPTIONS);
-  const [hallId, setHallId] = useState("BH-01-M-1");
+  const [hallOptions, setHallOptions] = useState<HallOption[]>([]);
+  const [hallId, setHallId] = useState("");
   const [targetDate, setTargetDate] = useState("");
   const [mealType, setMealType] = useState<MealSlot>("LUNCH");
   const [dayType, setDayType] = useState("AUTO");
   const [weather, setWeather] = useState("CLEAR");
 
-  // Student Poll values (loaded from DB, editable for instant planning adjustments)
+  // Typeable string inputs (loaded from DB, freely editable)
   const [pollYes, setPollYes] = useState<string>("");
   const [pollNotSure, setPollNotSure] = useState<string>("");
   const [pollNo, setPollNo] = useState<string>("");
+  const [safetyMarginPct, setSafetyMarginPct] = useState<string>("0");
+  const safetyMarginRef = useRef<string>("0");
+  useEffect(() => {
+    safetyMarginRef.current = safetyMarginPct;
+  }, [safetyMarginPct]);
   const [hasCustomPoll, setHasCustomPoll] = useState(false);
 
   const [cookingPlan, setCookingPlan] = useState<ForecastResponseData | null>(null);
   const [isLoadingPlan, setIsLoadingPlan] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  // Food wastage entry form
-  const [studentsAte, setStudentsAte] = useState<number>(0);
-  const [wastageRows, setWastageRows] = useState<WastageEntryRow[]>([
-    { dishName: "Dal Makhani", foodMadeKg: 100, kitchenSurplusKg: 0, plateWasteKg: 0 },
-  ]);
-  const [isSavingWastage, setIsSavingWastage] = useState(false);
-  const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
   const menuDishes = useMemo(
     () => extractMenuDishes(targetDate, mealType),
@@ -155,6 +148,8 @@ export default function MessManagerForecastPage() {
       wthr: string;
       dishes: string[];
       customPoll?: { pollYesCount: number; pollNotSureCount: number; pollNoCount: number } | null;
+      marginPct?: number;
+      autoView?: boolean;
     }) => {
       if (!params.date) return;
       setIsLoadingPlan(true);
@@ -170,6 +165,11 @@ export default function MessManagerForecastPage() {
             dayType: params.dType,
             weather: params.wthr,
             dishes: params.dishes,
+            safetyMarginPct: Math.max(
+              0,
+              Math.min(30, Number(params.marginPct ?? safetyMarginRef.current) || 0)
+            ),
+            autoView: Boolean(params.autoView),
             ...(params.customPoll ? { pollOverride: params.customPoll } : {}),
           }),
         });
@@ -184,17 +184,6 @@ export default function MessManagerForecastPage() {
           setPollNotSure(String(typed.pollSummary.pollNotSureCount));
           setPollNo(String(typed.pollSummary.pollNoCount));
         }
-        setStudentsAte(typed.prediction.predictedHeadcount);
-        if (typed.prediction.dishPrepPlans.length > 0) {
-          setWastageRows(
-            typed.prediction.dishPrepPlans.map((p) => ({
-              dishName: p.dishName,
-              foodMadeKg: Number(p.predictedFoodKg.toFixed(1)),
-              kitchenSurplusKg: 0,
-              plateWasteKg: 0,
-            }))
-          );
-        }
       } catch {
         setErrorMsg("Unable to load cooking plan right now. Please check connection and try again.");
       } finally {
@@ -204,14 +193,13 @@ export default function MessManagerForecastPage() {
     []
   );
 
-  // Initialize defaults & dining halls on mount
   useEffect(() => {
     let active = true;
 
     const init = async () => {
       const todayIso = new Date().toISOString().split("T")[0];
       const slot = getDefaultMealSlot();
-      let resolvedHall = "BH-01-M-1";
+      let resolvedHall = "";
       try {
         const storedHall = localStorage.getItem("lpu_user_hall_id");
         if (storedHall) resolvedHall = toCanonicalHallId(storedHall);
@@ -222,24 +210,26 @@ export default function MessManagerForecastPage() {
       if (!active) return;
       setTargetDate(todayIso);
       setMealType(slot);
-      setHallId(resolvedHall);
 
       try {
         const hallsRes = await fetch(`${getApiBaseUrl()}/dining-halls`, { cache: "no-store" });
         const hallsJson = await hallsRes.json();
         if (active && hallsJson.success && Array.isArray(hallsJson.data) && hallsJson.data.length > 0) {
-          setHallOptions(
-            hallsJson.data.map(
-              (h: { id?: string; hallId?: string; name?: string; registered?: number }) => ({
-                hallId: toCanonicalHallId(h.id || h.hallId),
-                name: String(h.name || h.id || "Mess Hall"),
-                registered: Number(h.registered) || 1200,
-              })
-            )
+          const loaded: HallOption[] = hallsJson.data.map(
+            (h: { id?: string; hallId?: string; name?: string; registered?: number }) => ({
+              hallId: toCanonicalHallId(h.id || h.hallId),
+              name: String(h.name || h.id || "Mess Hall"),
+              registered: Number(h.registered) || 0,
+            })
           );
+          setHallOptions(loaded);
+          const matched = loaded.find((h) => h.hallId === resolvedHall);
+          setHallId(matched ? matched.hallId : loaded[0].hallId);
+        } else if (active && resolvedHall) {
+          setHallId(resolvedHall);
         }
       } catch {
-        // keep default hall list
+        if (active && resolvedHall) setHallId(resolvedHall);
       }
     };
 
@@ -249,9 +239,8 @@ export default function MessManagerForecastPage() {
     };
   }, []);
 
-  // Load cooking plan automatically when meal/date/hall/context changes (resets custom poll override)
   useEffect(() => {
-    if (!targetDate) return;
+    if (!targetDate || !hallId) return;
     let active = true;
     void (async () => {
       await Promise.resolve();
@@ -265,6 +254,7 @@ export default function MessManagerForecastPage() {
         wthr: weather,
         dishes: menuDishes,
         customPoll: null,
+        autoView: true,
       });
     })();
     return () => {
@@ -273,7 +263,7 @@ export default function MessManagerForecastPage() {
   }, [hallId, targetDate, mealType, dayType, weather, menuDishes, fetchCookingPlan]);
 
   useRealtimeSync(["polls", "calendar", "attendance"], () => {
-    if (!targetDate || hasCustomPoll) return;
+    if (!targetDate || !hallId || hasCustomPoll) return;
     void fetchCookingPlan({
       hall: hallId,
       date: targetDate,
@@ -282,6 +272,7 @@ export default function MessManagerForecastPage() {
       wthr: weather,
       dishes: menuDishes,
       customPoll: null,
+      autoView: true,
     });
   });
 
@@ -302,6 +293,8 @@ export default function MessManagerForecastPage() {
       wthr: weather,
       dishes: menuDishes,
       customPoll: override,
+      marginPct: Math.max(0, Math.min(30, Number(safetyMarginPct) || 0)),
+      autoView: false,
     });
   };
 
@@ -315,54 +308,22 @@ export default function MessManagerForecastPage() {
       wthr: weather,
       dishes: menuDishes,
       customPoll: null,
+      autoView: false,
     });
   };
 
-  const handleSaveFoodWastage = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!targetDate || wastageRows.length === 0) return;
-    setIsSavingWastage(true);
-    setSavedNotice(null);
-    setErrorMsg(null);
-    try {
-      const res = await fetch(`${getApiBaseUrl()}/kitchen/entry`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          hallId,
-          scheduleDate: targetDate,
-          mealType,
-          actualHeadcount: Math.max(1, studentsAte),
-          entries: wastageRows.map((r) => ({
-            dishName: r.dishName.trim() || "Mess Item",
-            foodMadeKg: Math.max(0, r.foodMadeKg),
-            kitchenSurplusKg: Math.max(0, r.kitchenSurplusKg),
-            shortageKg: 0,
-            plateWasteKg: Math.max(0, r.plateWasteKg),
-          })),
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        throw new Error(json.message || "Could not save food wastage.");
-      }
-
-      setSavedNotice(`Saved food wastage for ${MEAL_LABELS[mealType]} (${targetDate}).`);
-    } catch {
-      setErrorMsg("Could not save food wastage. Please check connection and try again.");
-    } finally {
-      setIsSavingWastage(false);
-    }
-  };
+  const statusBadge = cookingPlan?.modelSource;
 
   return (
     <div className={styles.forecastContainer}>
       {errorMsg && <div className={styles.alertBannerRed}>{errorMsg}</div>}
 
-      {/* 1. WHAT & HOW MUCH TO COOK */}
       <section className={styles.panelCard} aria-label="What and How Much to Cook">
         <div className={styles.panelHeader}>
-          <h2 className={styles.panelTitle}>What &amp; How Much to Cook</h2>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.65rem", flexWrap: "wrap" }}>
+            <h2 className={styles.panelTitle}>What &amp; How Much to Cook</h2>
+            {statusBadge === "NO_DATA" && <span className={styles.pillGray}>Needs Data</span>}
+          </div>
           <div style={{ display: "flex", gap: "0.55rem", flexWrap: "wrap" }}>
             {hasCustomPoll && (
               <button
@@ -431,12 +392,7 @@ export default function MessManagerForecastPage() {
               onChange={(e) => setDayType(e.target.value)}
               className={styles.fieldSelect}
             >
-              <option value="AUTO">
-                Auto from Calendar
-                {cookingPlan?.calendarContext?.calendarDetectedDayType
-                  ? ` (${cookingPlan.calendarContext.calendarDetectedDayType})`
-                  : ""}
-              </option>
+              <option value="AUTO">Auto from Calendar</option>
               <option value="REGULAR">Regular Day</option>
               <option value="WEEKEND">Weekend</option>
               <option value="EXAM">Exam Day</option>
@@ -460,7 +416,6 @@ export default function MessManagerForecastPage() {
           </div>
         </div>
 
-        {/* Live Student Poll Counts (Will Come / Not Sure / May Not Come) */}
         <div className={styles.pollInputsRow}>
           <div className={styles.fieldGroup}>
             <label className={styles.fieldLabel}>Registered Students</label>
@@ -476,12 +431,13 @@ export default function MessManagerForecastPage() {
           <div className={styles.fieldGroup}>
             <label className={styles.fieldLabel}>Poll: Will Come</label>
             <input
-              type="number"
-              min={0}
+              type="text"
+              inputMode="numeric"
+              placeholder="0"
               value={pollYes}
               onChange={(e) => {
                 setHasCustomPoll(true);
-                setPollYes(e.target.value);
+                setPollYes(sanitizeIntegerInput(e.target.value));
               }}
               className={styles.fieldInput}
             />
@@ -490,12 +446,13 @@ export default function MessManagerForecastPage() {
           <div className={styles.fieldGroup}>
             <label className={styles.fieldLabel}>Poll: Not Sure</label>
             <input
-              type="number"
-              min={0}
+              type="text"
+              inputMode="numeric"
+              placeholder="0"
               value={pollNotSure}
               onChange={(e) => {
                 setHasCustomPoll(true);
-                setPollNotSure(e.target.value);
+                setPollNotSure(sanitizeIntegerInput(e.target.value));
               }}
               className={styles.fieldInput}
             />
@@ -504,37 +461,72 @@ export default function MessManagerForecastPage() {
           <div className={styles.fieldGroup}>
             <label className={styles.fieldLabel}>Poll: May Not Come</label>
             <input
-              type="number"
-              min={0}
+              type="text"
+              inputMode="numeric"
+              placeholder="0"
               value={pollNo}
               onChange={(e) => {
                 setHasCustomPoll(true);
-                setPollNo(e.target.value);
+                setPollNo(sanitizeIntegerInput(e.target.value));
               }}
               className={styles.fieldInput}
             />
+          </div>
+
+          <div className={styles.fieldGroup} style={{ gridColumn: "1 / -1" }}>
+            <label className={styles.fieldLabel}>Safety Margin / Buffer (%)</label>
+            <div style={{ display: "flex", gap: "0.45rem", alignItems: "center", flexWrap: "wrap" }}>
+              <input
+                type="text"
+                inputMode="decimal"
+                placeholder="0"
+                value={safetyMarginPct}
+                onChange={(e) => setSafetyMarginPct(sanitizeDecimalInput(e.target.value))}
+                className={styles.fieldInput}
+                style={{ width: "90px" }}
+              />
+              {[0, 5, 10, 15].map((pct) => (
+                <button
+                  key={pct}
+                  type="button"
+                  onClick={() => setSafetyMarginPct(String(pct))}
+                  style={{
+                    padding: "0.42rem 0.7rem",
+                    borderRadius: "6px",
+                    border: "1px solid #cbd5e1",
+                    backgroundColor: Number(safetyMarginPct) === pct ? "#f36f21" : "#ffffff",
+                    color: Number(safetyMarginPct) === pct ? "#ffffff" : "#334155",
+                    fontSize: "0.78rem",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  {pct}%
+                </button>
+              ))}
+              <span style={{ fontSize: "0.78rem", color: "#64748b", marginLeft: "0.25rem" }}>
+                Extra safety buffer added on top of expected students and any learned error margin.
+              </span>
+            </div>
           </div>
         </div>
 
         {cookingPlan && (
           <>
-            <div className={styles.contextTagsRow}>
-              <span className={styles.pillGray}>
-                Calendar Day: {cookingPlan.calendarContext?.dayType || "REGULAR"}
-                {cookingPlan.calendarContext?.eventTitles?.length
-                  ? ` • ${cookingPlan.calendarContext.eventTitles[0]}`
-                  : ""}
-              </span>
-              {cookingPlan.previousContext?.hasPreviousRecord ? (
-                <span className={styles.pillGray}>
-                  Previous on this menu ({cookingPlan.previousContext.previousDate}):{" "}
-                  {cookingPlan.previousContext.previousArrivedStudents} arrived •{" "}
-                  {cookingPlan.previousContext.previousWastageKg} kg wasted
+            {cookingPlan.analytics && cookingPlan.analytics.qrScanCount > 0 && (
+              <div className={styles.contextTagsRow}>
+                <span className={styles.pillGreen}>
+                  QR Scans Today: {cookingPlan.analytics.qrScanCount}
                 </span>
-              ) : (
-                <span className={styles.pillGray}>No previous wastage recorded on this menu</span>
-              )}
-            </div>
+              </div>
+            )}
+
+            {cookingPlan.modelSource === "NO_DATA" && (
+              <div className={styles.pillGray} style={{ padding: "0.75rem 1rem", borderRadius: "10px" }}>
+                No poll votes or past records yet for this meal. Enter poll numbers above and click{" "}
+                <strong>Calculate Quantity</strong>, or log a meal on <strong>Food Wastage &amp; AI</strong>.
+              </div>
+            )}
 
             <div className={styles.summaryGrid}>
               <div className={styles.metricTile}>
@@ -558,6 +550,17 @@ export default function MessManagerForecastPage() {
                 <span className={styles.metricValue} style={{ color: "#ea580c" }}>
                   {cookingPlan.prediction.headcountToCookFor.toLocaleString("en-IN")} students
                 </span>
+                {cookingPlan.marginBreakdown && cookingPlan.marginBreakdown.totalMargin > 0 && (
+                  <span style={{ fontSize: "0.75rem", color: "#9a3412", fontWeight: 600 }}>
+                    {cookingPlan.prediction.predictedHeadcount} expected
+                    {cookingPlan.marginBreakdown.learnedP90Margin > 0
+                      ? ` + ${cookingPlan.marginBreakdown.learnedP90Margin} past error`
+                      : ""}
+                    {cookingPlan.marginBreakdown.manualBufferStudents > 0
+                      ? ` + ${cookingPlan.marginBreakdown.manualBufferStudents} buffer (${cookingPlan.marginBreakdown.safetyMarginPct}%)`
+                      : ""}
+                  </span>
+                )}
               </div>
             </div>
 
@@ -580,19 +583,37 @@ export default function MessManagerForecastPage() {
                         : plan.tasteSignal === "DISLIKED"
                         ? "Less Popular"
                         : "Regular");
-                    const grams =
-                      plan.perStudentGrams ?? Math.round(plan.foodQuantityPerHeadKg * 1000);
+                    const unit: MeasureUnit = plan.unit
+                      ? normalizeMeasureUnit(plan.unit)
+                      : detectDishUnit(plan.dishName).unit;
+                    const qtyVal =
+                      plan.predictedQty !== undefined ? plan.predictedQty : plan.predictedFoodKg;
+                    const perHeadVal =
+                      plan.perHeadQty !== undefined ? plan.perHeadQty : plan.foodQuantityPerHeadKg;
+                    const comboNote = plan.comboNote || detectDishUnit(plan.dishName).comboNote;
                     return (
                       <tr key={plan.dishName}>
                         <td>
                           <strong>{plan.dishName}</strong>
+                          {comboNote && (
+                            <span
+                              style={{
+                                display: "block",
+                                fontSize: "0.72rem",
+                                color: "#64748b",
+                                fontWeight: 500,
+                              }}
+                            >
+                              {comboNote}
+                            </span>
+                          )}
                         </td>
                         <td>
                           <strong style={{ color: "#ea580c", fontSize: "1rem" }}>
-                            {plan.predictedFoodKg} kg
+                            {formatQtyWithUnit(qtyVal, unit)}
                           </strong>
                         </td>
-                        <td>{grams} g</td>
+                        <td>{formatPerStudentServing(perHeadVal, unit)}</td>
                         <td>
                           <span
                             className={
@@ -614,157 +635,6 @@ export default function MessManagerForecastPage() {
             </div>
           </>
         )}
-      </section>
-
-      {/* 2. ENTER FOOD WASTAGE */}
-      <section className={styles.panelCard} aria-label="Enter Food Wastage">
-        <div className={styles.panelHeader}>
-          <h2 className={styles.panelTitle}>
-            Enter Food Wastage ({MEAL_LABELS[mealType]})
-          </h2>
-          {savedNotice && <span className={styles.pillGreen}>✓ {savedNotice}</span>}
-        </div>
-
-        <form
-          onSubmit={handleSaveFoodWastage}
-          style={{ display: "flex", flexDirection: "column", gap: "1rem" }}
-        >
-          <div style={{ display: "flex", alignItems: "flex-end", gap: "1rem", flexWrap: "wrap" }}>
-            <div className={styles.fieldGroup} style={{ minWidth: "220px" }}>
-              <label className={styles.fieldLabel}>Students Who Arrived</label>
-              <input
-                type="number"
-                min={1}
-                value={studentsAte}
-                onChange={(e) => setStudentsAte(Number(e.target.value) || 0)}
-                className={styles.fieldInput}
-              />
-            </div>
-
-            <button
-              type="button"
-              onClick={() =>
-                setWastageRows((prev) => [
-                  ...prev,
-                  { dishName: "", foodMadeKg: 50, kitchenSurplusKg: 0, plateWasteKg: 0 },
-                ])
-              }
-              className={styles.btnDark}
-            >
-              + Add Dish
-            </button>
-          </div>
-
-          <div className={styles.tableWrapper}>
-            <table className={styles.dataTable}>
-              <thead>
-                <tr>
-                  <th>Dish Name</th>
-                  <th>Food Prepared (kg)</th>
-                  <th>Unserved Extra (kg)</th>
-                  <th>Plate Waste (kg)</th>
-                  <th>Total Wasted</th>
-                  <th aria-label="Remove row" />
-                </tr>
-              </thead>
-              <tbody>
-                {wastageRows.map((row, idx) => {
-                  const totalWasted = (row.kitchenSurplusKg || 0) + (row.plateWasteKg || 0);
-                  return (
-                    <tr key={`waste-row-${idx}`}>
-                      <td>
-                        <input
-                          type="text"
-                          placeholder="Dish name"
-                          value={row.dishName}
-                          onChange={(e) =>
-                            setWastageRows((prev) =>
-                              prev.map((r, i) => (i === idx ? { ...r, dishName: e.target.value } : r))
-                            )
-                          }
-                          className={styles.fieldInput}
-                        />
-                      </td>
-                      <td>
-                        <input
-                          type="number"
-                          step="0.5"
-                          min={0}
-                          value={row.foodMadeKg}
-                          onChange={(e) =>
-                            setWastageRows((prev) =>
-                              prev.map((r, i) =>
-                                i === idx ? { ...r, foodMadeKg: Number(e.target.value) || 0 } : r
-                              )
-                            )
-                          }
-                          className={styles.fieldInput}
-                        />
-                      </td>
-                      <td>
-                        <input
-                          type="number"
-                          step="0.5"
-                          min={0}
-                          value={row.kitchenSurplusKg}
-                          onChange={(e) =>
-                            setWastageRows((prev) =>
-                              prev.map((r, i) =>
-                                i === idx
-                                  ? { ...r, kitchenSurplusKg: Number(e.target.value) || 0 }
-                                  : r
-                              )
-                            )
-                          }
-                          className={styles.fieldInput}
-                        />
-                      </td>
-                      <td>
-                        <input
-                          type="number"
-                          step="0.5"
-                          min={0}
-                          value={row.plateWasteKg}
-                          onChange={(e) =>
-                            setWastageRows((prev) =>
-                              prev.map((r, i) =>
-                                i === idx ? { ...r, plateWasteKg: Number(e.target.value) || 0 } : r
-                              )
-                            )
-                          }
-                          className={styles.fieldInput}
-                        />
-                      </td>
-                      <td>
-                        <strong>{totalWasted.toFixed(1)} kg</strong>
-                      </td>
-                      <td>
-                        {wastageRows.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setWastageRows((prev) => prev.filter((_, i) => i !== idx))
-                            }
-                            className={styles.removeRowBtn}
-                            title="Remove dish"
-                          >
-                            ×
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          <div style={{ display: "flex", justifyContent: "flex-end" }}>
-            <button type="submit" disabled={isSavingWastage} className={styles.btnPrimary}>
-              {isSavingWastage ? "Saving..." : "Save Food Wastage"}
-            </button>
-          </div>
-        </form>
       </section>
     </div>
   );

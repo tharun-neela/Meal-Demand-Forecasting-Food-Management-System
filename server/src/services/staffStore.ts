@@ -719,6 +719,66 @@ export async function updateStaffRoleByManager(params: {
   return record;
 }
 
+export async function addStaffMemberByManager(params: {
+  uid: string;
+  name: string;
+  role: StaffRoleType;
+  phone?: string;
+  salary?: number;
+  managerUid?: string;
+  hallHint?: string;
+}): Promise<StaffMemberDTO> {
+  if (!(MANAGER_EDITABLE_ROLES as string[]).includes(params.role)) {
+    throw new Error(
+      'Managers can only add kitchen/service roles (Head Cook, Prep Cook, Serving, Dishwashers & Cleaning Staff).'
+    );
+  }
+
+  const managerHall = await resolveManagerDiningHallName(params.managerUid, params.hallHint);
+  if (!managerHall) {
+    throw new Error('Unable to verify your assigned dining hall.');
+  }
+
+  const created = await addStaffMember({
+    uid: String(params.uid || '').trim(),
+    name: String(params.name || '').trim(),
+    role: params.role,
+    diningHall: managerHall,
+    phone: String(params.phone || '').trim() || 'Not Provided',
+    salary: Math.max(0, Math.round(Number(params.salary) || 0)),
+  });
+  return created;
+}
+
+export async function deleteStaffMemberByManager(params: {
+  uid: string;
+  managerUid?: string;
+  hallHint?: string;
+}): Promise<{ removedUid: string; diningHall: string }> {
+  const managerHall = await resolveManagerDiningHallName(params.managerUid, params.hallHint);
+  if (!managerHall) {
+    throw new Error('Unable to verify your assigned dining hall.');
+  }
+
+  const snapshot = await loadAuthoritativeStaffSnapshot();
+  const targetLower = params.uid.trim().toLowerCase();
+  const target = snapshot.records.find((r) => r.uid.toLowerCase() === targetLower);
+  if (!target) {
+    throw new Error(`Staff member "${params.uid}" not found.`);
+  }
+
+  if (target.role === 'Manager') {
+    throw new Error('Managers cannot remove manager accounts.');
+  }
+
+  if (!sameDiningHall(target.diningHall, managerHall)) {
+    throw new Error('Access denied: you can only remove staff assigned to your own dining hall.');
+  }
+
+  await deleteStaffMember(target.uid);
+  return { removedUid: target.uid, diningHall: target.diningHall };
+}
+
 export async function checkStaffAuthState(userId: string): Promise<{
   isExplicitlyRevoked: boolean;
   clearedAllStaff: boolean;
