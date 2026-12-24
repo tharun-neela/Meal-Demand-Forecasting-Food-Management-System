@@ -5,7 +5,7 @@ import styles from "./adminNotifications.module.css";
 import MarkdownEditor from "../../../components/MarkdownEditor";
 import MarkdownNotificationBody from "../../../components/MarkdownNotificationBody";
 import { stripMarkdownAndTags } from "../../../lib/markdownFormatting";
-import { DEFAULT_DINING_HALLS, loadDiningHalls } from "../dining-halls/diningHallsData";
+import { loadDiningHalls } from "../dining-halls/diningHallsData";
 import { getApiBaseUrl } from "../../student/menu/menuSyncHelper";
 import {
   CampusNotificationItem,
@@ -17,7 +17,7 @@ import {
 
 type NotificationItem = CampusNotificationItem;
 
-const DEFAULT_DINING_HALL_OPTIONS = DEFAULT_DINING_HALLS.map((hall) => hall.name);
+const DEFAULT_DINING_HALL_OPTIONS: string[] = [];
 
 type AdminTab = "all" | "from_managers" | "to_students" | "to_managers" | "urgent";
 
@@ -33,8 +33,8 @@ export default function MessAdminNotificationsPage() {
   const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
 
   // Admin identity
-  const [adminId, setAdminId] = useState("MA-201");
-  const [adminName, setAdminName] = useState("Dr. Rajesh Banerjee");
+  const [adminId, setAdminId] = useState("");
+  const [adminName, setAdminName] = useState("Mess Administrator");
 
   // Composer Form State
   const [formTitle, setFormTitle] = useState("");

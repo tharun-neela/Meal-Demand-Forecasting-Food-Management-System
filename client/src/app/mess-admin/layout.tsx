@@ -252,8 +252,36 @@ export default function MessAdminLayout({
   const pathname = usePathname();
   const router = useRouter();
 
+  // Dynamic Admin Identity (loaded from session)
+  const [adminDisplayName, setAdminDisplayName] = useState<string>("Mess Administrator");
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      try {
+        const storedName = localStorage.getItem("lpu_user_name");
+        if (storedName && storedName.trim()) {
+          setAdminDisplayName(storedName.trim());
+        }
+      } catch {
+        // ignore storage errors
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const adminInitials = useMemo(() => {
+    const cleaned = adminDisplayName.replace(/^Dr\.\s*/i, "").trim();
+    const parts = cleaned.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+    return (cleaned.slice(0, 2) || "MA").toUpperCase();
+  }, [adminDisplayName]);
+
   // Notifications unread indicator state
-  const [hasUnread, setHasUnread] = useState<boolean>(true);
+  const [hasUnread, setHasUnread] = useState<boolean>(false);
 
   useRealtimeSync("*", (ev) => {
     if (ev.domain === "notifications" || ev.domain === "feedbacks" || ev.domain === "suggestions") {
@@ -376,15 +404,15 @@ export default function MessAdminLayout({
           className={`${styles.sidebar} ${isCollapsed ? styles.sidebarCollapsed : ""} ${isMobileDrawerOpen ? styles.mobileDrawerOpen : ""}`}
           aria-label="Mess Administrator Navigation"
         >
-          {/* Profile Header (Dr. Neeraj Kumar, Mess Administrator) */}
+          {/* Profile Header (dynamic from logged-in session) */}
           <div className={styles.profileHeader}>
             <div className={styles.profileInfoGroup}>
-              <div className={styles.profileAvatarCircle} title="Dr. Neeraj Kumar">
-                NV
+              <div className={styles.profileAvatarCircle} title={adminDisplayName}>
+                {adminInitials}
               </div>
               {(!isCollapsed || isMobileDrawerOpen) && (
                 <div className={styles.profileMetaText}>
-                  <span className={styles.profileAdminName}>Dr. Neeraj Kumar</span>
+                  <span className={styles.profileAdminName}>{adminDisplayName}</span>
                   <span className={styles.profileAdminRole}>Mess Administrator</span>
                 </div>
               )}

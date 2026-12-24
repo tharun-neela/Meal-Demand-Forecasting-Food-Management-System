@@ -28,7 +28,6 @@ import {
   formatReadableDate,
   FULL_WEEKDAY_NAMES,
   getDaysInMonth,
-  INITIAL_CALENDAR_ENTRIES,
   MONTH_NAMES,
   saveCalendarEventToDb,
   SHORT_MONTH_NAMES,
@@ -108,14 +107,9 @@ export default function CalendarPage() {
   const [today, setToday] = useState<TodayInfo>(DEFAULT_TODAY);
 
   // Persisted calendar entries
-  const [entries, setEntries] = useState<CalendarEntry[]>(INITIAL_CALENDAR_ENTRIES);
+  const [entries, setEntries] = useState<CalendarEntry[]>([]);
   const [diningHallOptions, setDiningHallOptions] = useState<string[]>([
     "All Dining Halls",
-    "BH-01 Mess",
-    "BH-02 Mess",
-    "BH-03 Mess",
-    "BH-04 Mess",
-    "BH-05 Mess",
   ]);
 
   // Viewed Month & Year + Selected Day + Filter

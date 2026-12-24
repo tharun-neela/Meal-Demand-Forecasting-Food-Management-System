@@ -11,9 +11,10 @@ import {
 import { fetchAndSyncSchedulesFromServer } from "../meal-schedules/scheduleHelper";
 import {
   DiningHall,
-  DEFAULT_DINING_HALLS,
+  fetchAndSyncDiningHallsFromServer,
   loadDiningHalls,
 } from "../dining-halls/diningHallsData";
+import { getApiBaseUrl } from "../../student/menu/menuSyncHelper";
 import PerformanceProfiler from "../../../components/PerformanceProfiler";
 import LanyardBadge from "@/components/ui/lanyard-badge";
 
@@ -93,11 +94,11 @@ interface WasteItem {
   timing: string;
 }
 
-const DAILY_WASTE_DATA: WasteItem[] = [
+const DEFAULT_WASTE_BREAKDOWN: WasteItem[] = [
   {
     name: "Breakfast",
-    weightKg: 49.6,
-    percentage: 20,
+    weightKg: 0,
+    percentage: 0,
     color: "#2563eb",
     stroke: "#ffffff",
     dotColor: "#2563eb",
@@ -105,8 +106,8 @@ const DAILY_WASTE_DATA: WasteItem[] = [
   },
   {
     name: "Lunch",
-    weightKg: 74.4,
-    percentage: 30,
+    weightKg: 0,
+    percentage: 0,
     color: "#fbf6ee",
     stroke: "#e2e8f0",
     dotColor: "#fbf6ee",
@@ -124,8 +125,8 @@ const DAILY_WASTE_DATA: WasteItem[] = [
   },
   {
     name: "Dinner",
-    weightKg: 124.0,
-    percentage: 50,
+    weightKg: 0,
+    percentage: 0,
     color: "#f36f21",
     stroke: "#ffffff",
     dotColor: "#f36f21",
@@ -753,15 +754,20 @@ const AdminIdBadgeCard = memo(function AdminIdBadgeCard({
 // 5. Food Wastage Donut Card (Decoupled so fast counter doesn't re-render entire page)
 interface WastageDonutCardProps {
   wasteCount: number;
+  wasteBreakdown: WasteItem[];
+  activeHallsCount: number;
   hoveredSlice: string | null;
   onHoverSlice: (slice: string | null) => void;
 }
 
 const WastageDonutCard = memo(function WastageDonutCard({
   wasteCount,
+  wasteBreakdown,
+  activeHallsCount,
   hoveredSlice,
   onHoverSlice,
 }: WastageDonutCardProps) {
+  const hasWaste = wasteCount > 0;
   return (
     <div className={styles.wastageCard}>
       <div className={styles.wastageHeaderGroup}>
@@ -774,55 +780,59 @@ const WastageDonutCard = memo(function WastageDonutCard({
           viewBox="0 0 210 210"
           className={styles.donutSvg}
           role="img"
-          aria-label="Total food wastage donut chart across all dining halls showing 248kg across Dinner, Lunch, and Breakfast"
+          aria-label={`Total food wastage donut chart showing ${wasteCount} kg today across all dining halls`}
         >
-          {/* Dinner Slice */}
-          <path
-            d={ORANGE_PATH}
-            fill="#f36f21"
-            stroke="#ffffff"
-            strokeWidth="2.5"
-            className={styles.donutSegment}
-            onMouseEnter={() => onHoverSlice("Dinner")}
-            onMouseLeave={() => onHoverSlice(null)}
-            style={{
-              opacity: hoveredSlice && hoveredSlice !== "Dinner" ? 0.6 : 1,
-            }}
-          >
-            <title>Dinner: 124.0 kg (50%)</title>
-          </path>
-
-          {/* Lunch Slice */}
-          <path
-            d={WHITE_PATH}
-            fill="#fbf6ee"
-            stroke="#cbd5e1"
-            strokeWidth="2.5"
-            className={styles.donutSegment}
-            onMouseEnter={() => onHoverSlice("Lunch")}
-            onMouseLeave={() => onHoverSlice(null)}
-            style={{
-              opacity: hoveredSlice && hoveredSlice !== "Lunch" ? 0.6 : 1,
-            }}
-          >
-            <title>Lunch: 74.4 kg (30%)</title>
-          </path>
-
-          {/* Breakfast Slice */}
-          <path
-            d={BLUE_PATH}
-            fill="#2563eb"
-            stroke="#ffffff"
-            strokeWidth="2.5"
-            className={styles.donutSegment}
-            onMouseEnter={() => onHoverSlice("Breakfast")}
-            onMouseLeave={() => onHoverSlice(null)}
-            style={{
-              opacity: hoveredSlice && hoveredSlice !== "Breakfast" ? 0.6 : 1,
-            }}
-          >
-            <title>Breakfast: 49.6 kg (20%)</title>
-          </path>
+          {hasWaste ? (
+            <>
+              <path
+                d={ORANGE_PATH}
+                fill="#f36f21"
+                stroke="#ffffff"
+                strokeWidth="2.5"
+                className={styles.donutSegment}
+                onMouseEnter={() => onHoverSlice("Dinner")}
+                onMouseLeave={() => onHoverSlice(null)}
+                style={{
+                  opacity: hoveredSlice && hoveredSlice !== "Dinner" ? 0.6 : 1,
+                }}
+              >
+                <title>Total Today: {wasteCount} kg</title>
+              </path>
+              <path
+                d={WHITE_PATH}
+                fill="#fbf6ee"
+                stroke="#cbd5e1"
+                strokeWidth="2.5"
+                className={styles.donutSegment}
+                onMouseEnter={() => onHoverSlice("Lunch")}
+                onMouseLeave={() => onHoverSlice(null)}
+                style={{
+                  opacity: hoveredSlice && hoveredSlice !== "Lunch" ? 0.6 : 1,
+                }}
+              />
+              <path
+                d={BLUE_PATH}
+                fill="#2563eb"
+                stroke="#ffffff"
+                strokeWidth="2.5"
+                className={styles.donutSegment}
+                onMouseEnter={() => onHoverSlice("Breakfast")}
+                onMouseLeave={() => onHoverSlice(null)}
+                style={{
+                  opacity: hoveredSlice && hoveredSlice !== "Breakfast" ? 0.6 : 1,
+                }}
+              />
+            </>
+          ) : (
+            <circle
+              cx={DONUT_CX}
+              cy={DONUT_CY}
+              r={(DONUT_R_OUTER + DONUT_R_INNER) / 2}
+              fill="none"
+              stroke="#e2e8f0"
+              strokeWidth={DONUT_R_OUTER - DONUT_R_INNER}
+            />
+          )}
         </svg>
 
         {/* Centered Total Weight */}
@@ -833,7 +843,9 @@ const WastageDonutCard = memo(function WastageDonutCard({
       </div>
 
       <p className={styles.subtitleNote}>
-        Daily mess food waste reduced by 14% across all 6 halls today!
+        {hasWaste
+          ? `Live waste logged today across ${activeHallsCount} active dining hall${activeHallsCount === 1 ? "" : "s"}.`
+          : "No food waste logged today yet."}
       </p>
 
       {/* Prefetch enabled Link for instant navigation */}
@@ -847,7 +859,7 @@ const WastageDonutCard = memo(function WastageDonutCard({
 
       {/* Legend Breakdown */}
       <div className={styles.legendList}>
-        {DAILY_WASTE_DATA.map((item) => (
+        {wasteBreakdown.map((item) => (
           <div
             key={item.name}
             className={styles.legendItem}
@@ -880,32 +892,74 @@ const WastageDonutCard = memo(function WastageDonutCard({
 ------------------------------------------------------------- */
 
 export default function DashboardPage() {
-  const [diningHalls, setDiningHalls] = useState<DiningHall[]>(DEFAULT_DINING_HALLS);
+  const [diningHalls, setDiningHalls] = useState<DiningHall[]>([]);
   const [currentDate, setCurrentDate] = useState<Date | null>(null);
   const [menuVersion, setMenuVersion] = useState<number>(0);
   const [hoveredSlice, setHoveredSlice] = useState<string | null>(null);
-  const [wasteCount, setWasteCount] = useState<number>(248);
-  const [menuHallId, setMenuHallId] = useState<string>("bh-01");
-  const [chartActiveHallId, setChartActiveHallId] = useState<string>("bh-01");
-  const [adminId, setAdminId] = useState<string>("MA-201");
-  const adminName = "Dr. Neeraj Kumar";
+  const [wasteCount, setWasteCount] = useState<number>(0);
+  const [wasteBreakdown, setWasteBreakdown] = useState<WasteItem[]>(DEFAULT_WASTE_BREAKDOWN);
+  const [menuHallId, setMenuHallId] = useState<string>("");
+  const [chartActiveHallId, setChartActiveHallId] = useState<string>("");
+  const [adminId, setAdminId] = useState<string>("");
+  const [adminName, setAdminName] = useState<string>("Mess Administrator");
 
   useEffect(() => {
     let cancelled = false;
     void (async () => {
       await Promise.resolve();
       if (cancelled) return;
-      // Initial sync with stored dining halls and current clock
-      setDiningHalls(loadDiningHalls());
+      const cached = loadDiningHalls();
+      if (cached.length > 0) {
+        setDiningHalls(cached);
+        setMenuHallId((prev) => prev || cached[0].id);
+        setChartActiveHallId((prev) => prev || cached[0].id);
+      }
       setCurrentDate(new Date());
       try {
         const storedRole = localStorage.getItem("lpu_user_role");
         const storedId = localStorage.getItem("lpu_user_id");
+        const storedName = localStorage.getItem("lpu_user_name");
         if (storedId && (!storedRole || storedRole === "Mess Administrator")) {
           setAdminId(storedId);
         }
+        if (storedName && (!storedRole || storedRole === "Mess Administrator")) {
+          setAdminName(storedName);
+        }
       } catch {
         // ignore storage errors
+      }
+
+      const syncedHalls = await fetchAndSyncDiningHallsFromServer();
+      if (!cancelled && syncedHalls.length > 0) {
+        setDiningHalls(syncedHalls);
+        setMenuHallId((prev) => prev || syncedHalls[0].id);
+        setChartActiveHallId((prev) => prev || syncedHalls[0].id);
+      }
+
+      try {
+        const res = await fetch(`${getApiBaseUrl()}/waste/overview`, { cache: "no-store" });
+        const json = await res.json().catch(() => ({}));
+        if (!cancelled && res.ok && json?.success && json?.data) {
+          const total = Math.round(Number(json.data.summary?.todayKg ?? json.data.todayTotalKg ?? 0));
+          setWasteCount(Number.isFinite(total) ? Math.max(0, total) : 0);
+          if (json.data.byMealType && total > 0) {
+            const bm = Number(json.data.byMealType.BREAKFAST || 0);
+            const ln = Number(json.data.byMealType.LUNCH || 0);
+            const sn = Number(json.data.byMealType.SNACKS || 0);
+            const dn = Number(json.data.byMealType.DINNER || 0);
+            const sum = bm + ln + sn + dn || total;
+            setWasteBreakdown([
+              { ...DEFAULT_WASTE_BREAKDOWN[0], weightKg: bm, percentage: Math.round((bm / sum) * 100) },
+              { ...DEFAULT_WASTE_BREAKDOWN[1], weightKg: ln, percentage: Math.round((ln / sum) * 100) },
+              { ...DEFAULT_WASTE_BREAKDOWN[2], weightKg: sn, percentage: Math.round((sn / sum) * 100) },
+              { ...DEFAULT_WASTE_BREAKDOWN[3], weightKg: dn, percentage: Math.round((dn / sum) * 100) },
+            ]);
+          } else {
+            setWasteBreakdown(DEFAULT_WASTE_BREAKDOWN);
+          }
+        }
+      } catch {
+        // leave at honest 0 if offline
       }
     })();
 
@@ -930,19 +984,6 @@ export default function DashboardPage() {
       setCurrentDate(new Date());
     }, 60000);
 
-    // Smooth counter animation for total wastage
-    let startTimestamp: number | null = null;
-    const duration = 1200;
-    let animId: number;
-    const step = (timestamp: number) => {
-      if (!startTimestamp) startTimestamp = timestamp;
-      const progress = Math.min((timestamp - startTimestamp) / duration, 1);
-      const ease = 1 - Math.pow(1 - progress, 3);
-      setWasteCount(Math.round(ease * 248));
-      if (progress < 1) animId = requestAnimationFrame(step);
-    };
-    animId = requestAnimationFrame(step);
-
     return () => {
       cancelled = true;
       window.removeEventListener("diningHallsUpdated", handleSync);
@@ -951,7 +992,6 @@ export default function DashboardPage() {
       window.removeEventListener("storage", handleSync);
       window.removeEventListener("storage", handleMenuSync);
       clearInterval(timer);
-      cancelAnimationFrame(animId);
     };
   }, []);
 
@@ -1083,7 +1123,9 @@ export default function DashboardPage() {
       <div className={styles.dashboardContainer} suppressHydrationWarning>
         {/* Welcome Greeting Pill */}
         <div className={styles.greetingPill}>
-          <span className={styles.greetingText}>Welcome back, Neeraj!</span>
+          <span className={styles.greetingText}>
+            Welcome back, {adminName.replace(/^Dr\.\s*/i, "").trim().split(/\s+/)[0] || "Admin"}!
+          </span>
           <span className={styles.wavingHand} role="img" aria-label="Waving hand">👋</span>
         </div>
 
@@ -1117,6 +1159,8 @@ export default function DashboardPage() {
             />
             <WastageDonutCard
               wasteCount={wasteCount}
+              wasteBreakdown={wasteBreakdown}
+              activeHallsCount={diningHalls.filter((h) => h.status === "Active").length || diningHalls.length}
               hoveredSlice={hoveredSlice}
               onHoverSlice={handleHoverSlice}
             />

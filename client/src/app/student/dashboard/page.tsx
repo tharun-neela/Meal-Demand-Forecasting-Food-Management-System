@@ -52,12 +52,11 @@ interface WasteItem {
   timing: string;
 }
 
-// Daily meal waste breakdown (Breakfast, Lunch, Snack, Dinner)
 const DAILY_WASTE_DATA: WasteItem[] = [
   {
     name: "Breakfast",
-    weightKg: 16.6,
-    percentage: 20,
+    weightKg: 0,
+    percentage: 0,
     color: "#2563eb", // Blue
     stroke: "#ffffff",
     dotColor: "#2563eb",
@@ -65,8 +64,8 @@ const DAILY_WASTE_DATA: WasteItem[] = [
   },
   {
     name: "Lunch",
-    weightKg: 24.9,
-    percentage: 30,
+    weightKg: 0,
+    percentage: 0,
     color: "#fbf6ee", // White / Cream
     stroke: "#e2e8f0",
     dotColor: "#fbf6ee",
@@ -84,8 +83,8 @@ const DAILY_WASTE_DATA: WasteItem[] = [
   },
   {
     name: "Dinner",
-    weightKg: 41.5,
-    percentage: 50,
+    weightKg: 0,
+    percentage: 0,
     color: "#f36f21", // Orange
     stroke: "#ffffff",
     dotColor: "#f36f21",
@@ -131,49 +130,7 @@ interface HistoryItem {
   timestamp: string;
 }
 
-// Default recent history records faithfully replicating the reference UI
-const DEFAULT_RECENT_HISTORY: HistoryItem[] = [
-  {
-    id: "hist-1",
-    type: "approved",
-    titlePrefix: "Meal verified and ",
-    highlightText: "Approved",
-    titleSuffix: "",
-    timestamp: "28-12-2018 12:34 PM",
-  },
-  {
-    id: "hist-2",
-    type: "rejected",
-    titlePrefix: "Meal access ",
-    highlightText: "Not Approved",
-    titleSuffix: "",
-    timestamp: "26-11-2018 08:47 PM",
-  },
-  {
-    id: "hist-3",
-    type: "fraud",
-    titlePrefix: "",
-    highlightText: "Fraud Detected",
-    titleSuffix: " on meal card",
-    timestamp: "24-11-2018 11:13 PM",
-  },
-  {
-    id: "hist-4",
-    type: "approved",
-    titlePrefix: "Meal verified and ",
-    highlightText: "Approved",
-    titleSuffix: "",
-    timestamp: "31-12-2017 09:22 AM",
-  },
-  {
-    id: "hist-5",
-    type: "rejected",
-    titlePrefix: "Meal access ",
-    highlightText: "Not Approved",
-    titleSuffix: "",
-    timestamp: "06-09-2017 12:39 PM",
-  },
-];
+const DEFAULT_RECENT_HISTORY: HistoryItem[] = [];
 
 const STORAGE_KEY = "student_meal_attendance_records";
 
@@ -190,34 +147,9 @@ function getShortCategoryLabel(category: string): string {
   return category;
 }
 
-// Deterministic baseline past attendance for Tharun across the calendar year
-function getHistoricalMealAttendance(date: Date): { count: number; meals: string[] } {
-  const y = date.getFullYear();
-  const m = date.getMonth();
-  const d = date.getDate();
-  const dayOfWeek = date.getDay();
-
-  // Semester break in June / early July: lower attendance
-  if (m === 5 || (m === 6 && d <= 15)) {
-    const val = (y * 31 + m * 7 + d * 13) % 10;
-    if (val < 6) return { count: 0, meals: [] };
-    if (val < 8) return { count: 1, meals: ["Breakfast"] };
-    return { count: 2, meals: ["Breakfast", "Dinner"] };
-  }
-
-  // Regular college days with Tharun's 96% mess consistency
-  const hash = (y * 365 + m * 31 + d * 17 + dayOfWeek * 7) % 100;
-  if (hash < 12) {
-    return { count: 0, meals: [] };
-  } else if (hash < 25) {
-    return { count: 1, meals: ["Breakfast"] };
-  } else if (hash < 48) {
-    return { count: 2, meals: ["Breakfast", "Lunch"] };
-  } else if (hash < 76) {
-    return { count: 3, meals: ["Breakfast", "Lunch", "Dinner"] };
-  } else {
-    return { count: 4, meals: ["Breakfast", "Lunch", "Evening Snacks", "Dinner"] };
-  }
+// No fake baseline attendance — heatmap displays verified QR scans only
+function getHistoricalMealAttendance(_date: Date): { count: number; meals: string[] } {
+  return { count: 0, meals: [] };
 }
 
 export default function StudentDashboardPage() {
@@ -225,7 +157,7 @@ export default function StudentDashboardPage() {
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
   const [menuVersion, setMenuVersion] = useState<number>(0);
   const [isPortalCleared, setIsPortalCleared] = useState<boolean>(false);
-  const [studentFirstName, setStudentFirstName] = useState<string>("Tharun");
+  const [studentFirstName, setStudentFirstName] = useState<string>("Student");
 
   // Year Selection: 2026 (Current Year) and 2025 (Past Year)
   const [selectedYear, setSelectedYear] = useState<number>(2026);
@@ -260,7 +192,7 @@ export default function StudentDashboardPage() {
     }
 
     if (typeof window !== "undefined") {
-      const uid = localStorage.getItem("lpu_user_id") || "12204918";
+      const uid = localStorage.getItem("lpu_user_id") || "";
       const uname = localStorage.getItem("lpu_user_name") || "Student";
       void submitDishSuggestionToDb({
         studentId: uid,
@@ -305,21 +237,25 @@ export default function StudentDashboardPage() {
   // Food Waste Donut Chart interactive state
   const [showInfoModal, setShowInfoModal] = useState<boolean>(false);
   const [hoveredSlice, setHoveredSlice] = useState<string | null>(null);
-  const [wasteCount, setWasteCount] = useState<number>(83);
+  const [wasteCount, setWasteCount] = useState<number>(0);
 
   useEffect(() => {
-    let startTimestamp: number | null = null;
-    const duration = 1100;
-    let animId: number;
-    const step = (timestamp: number) => {
-      if (!startTimestamp) startTimestamp = timestamp;
-      const progress = Math.min((timestamp - startTimestamp) / duration, 1);
-      const ease = 1 - Math.pow(1 - progress, 3);
-      setWasteCount(Math.round(ease * 83));
-      if (progress < 1) animId = requestAnimationFrame(step);
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch(`${getApiBaseUrl()}/waste/overview`, { cache: "no-store" });
+        const json = await res.json().catch(() => ({}));
+        if (!cancelled && res.ok && json?.success && json?.data) {
+          const total = Math.round(Number(json.data.summary?.todayKg ?? json.data.todayTotalKg ?? 0));
+          setWasteCount(Number.isFinite(total) ? Math.max(0, total) : 0);
+        }
+      } catch {
+        // leave honest 0 if offline
+      }
+    })();
+    return () => {
+      cancelled = true;
     };
-    animId = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(animId);
   }, []);
 
   // SVG Geometry for Daily Food Wastage Donut Chart
@@ -353,7 +289,7 @@ export default function StudentDashboardPage() {
   const syncAttendanceRecords = useCallback(async () => {
     await Promise.resolve();
 
-    let firstName = "Tharun";
+    let firstName = "Student";
     try {
       const uid = localStorage.getItem("lpu_user_id") || "";
       const storedName = localStorage.getItem("lpu_user_name") || "";
@@ -1468,55 +1404,64 @@ export default function StudentDashboardPage() {
                 viewBox="0 0 210 210"
                 className={styles.donutSvg}
                 role="img"
-                aria-label="Daily food wastage donut chart showing 83kg across Dinner, Lunch, and Breakfast"
+                aria-label={`Daily food wastage donut chart showing ${wasteCount} kg logged today`}
               >
-                {/* Dinner Slice: Orange (50%) on Right */}
-                <path
-                  d={orangePath}
-                  fill="#f36f21"
-                  stroke="#ffffff"
-                  strokeWidth="2.5"
-                  className={styles.donutSegment}
-                  onMouseEnter={() => setHoveredSlice("Dinner")}
-                  onMouseLeave={() => setHoveredSlice(null)}
-                  style={{
-                    opacity: hoveredSlice && hoveredSlice !== "Dinner" ? 0.6 : 1,
-                  }}
-                >
-                  <title>Dinner: 41.5 kg (50%)</title>
-                </path>
+                {wasteCount <= 0 ? (
+                  <circle
+                    cx={donutCx}
+                    cy={donutCy}
+                    r={(donutROuter + donutRInner) / 2}
+                    fill="none"
+                    stroke="#e5e7eb"
+                    strokeWidth={donutROuter - donutRInner}
+                  />
+                ) : (
+                  <>
+                    {/* Dinner Slice */}
+                    <path
+                      d={orangePath}
+                      fill="#f36f21"
+                      stroke="#ffffff"
+                      strokeWidth="2.5"
+                      className={styles.donutSegment}
+                      onMouseEnter={() => setHoveredSlice("Dinner")}
+                      onMouseLeave={() => setHoveredSlice(null)}
+                      style={{
+                        opacity: hoveredSlice && hoveredSlice !== "Dinner" ? 0.6 : 1,
+                      }}
+                    >
+                      <title>Total Today: {wasteCount} kg</title>
+                    </path>
 
-                {/* Lunch Slice: White/Cream (30%) on Bottom-Left */}
-                <path
-                  d={whitePath}
-                  fill="#fbf6ee"
-                  stroke="#e2e8f0"
-                  strokeWidth="2.5"
-                  className={styles.donutSegment}
-                  onMouseEnter={() => setHoveredSlice("Lunch")}
-                  onMouseLeave={() => setHoveredSlice(null)}
-                  style={{
-                    opacity: hoveredSlice && hoveredSlice !== "Lunch" ? 0.6 : 1,
-                  }}
-                >
-                  <title>Lunch: 24.9 kg (30%)</title>
-                </path>
+                    {/* Lunch Slice */}
+                    <path
+                      d={whitePath}
+                      fill="#fbf6ee"
+                      stroke="#e2e8f0"
+                      strokeWidth="2.5"
+                      className={styles.donutSegment}
+                      onMouseEnter={() => setHoveredSlice("Lunch")}
+                      onMouseLeave={() => setHoveredSlice(null)}
+                      style={{
+                        opacity: hoveredSlice && hoveredSlice !== "Lunch" ? 0.6 : 1,
+                      }}
+                    />
 
-                {/* Breakfast Slice: Blue (20%) on Top-Left */}
-                <path
-                  d={bluePath}
-                  fill="#2563eb"
-                  stroke="#ffffff"
-                  strokeWidth="2.5"
-                  className={styles.donutSegment}
-                  onMouseEnter={() => setHoveredSlice("Breakfast")}
-                  onMouseLeave={() => setHoveredSlice(null)}
-                  style={{
-                    opacity: hoveredSlice && hoveredSlice !== "Breakfast" ? 0.6 : 1,
-                  }}
-                >
-                  <title>Breakfast: 16.6 kg (20%)</title>
-                </path>
+                    {/* Breakfast Slice */}
+                    <path
+                      d={bluePath}
+                      fill="#2563eb"
+                      stroke="#ffffff"
+                      strokeWidth="2.5"
+                      className={styles.donutSegment}
+                      onMouseEnter={() => setHoveredSlice("Breakfast")}
+                      onMouseLeave={() => setHoveredSlice(null)}
+                      style={{
+                        opacity: hoveredSlice && hoveredSlice !== "Breakfast" ? 0.6 : 1,
+                      }}
+                    />
+                  </>
+                )}
               </svg>
 
               {/* Centered Total Weight */}
@@ -1527,7 +1472,9 @@ export default function StudentDashboardPage() {
             </div>
 
             <p className={styles.subtitleNote}>
-              Daily mess food waste reduced by 14% today!
+              {wasteCount > 0
+                ? `Live waste logged today: ${wasteCount} kg across dining halls.`
+                : "No food waste logged today yet."}
             </p>
 
             <button

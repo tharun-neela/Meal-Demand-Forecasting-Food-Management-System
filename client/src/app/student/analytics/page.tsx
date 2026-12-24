@@ -75,22 +75,22 @@ interface WasteItem {
   timing: string;
 }
 
-// Daily meal waste breakdown in order: (Breakfast, Lunch, Snack, Dinner)
-const DAILY_WASTE_DATA: WasteItem[] = [
+// Default zeroed meal waste breakdown (replaced dynamically from live MongoDB waste overview)
+const EMPTY_WASTE_DATA: WasteItem[] = [
   {
     name: "Breakfast",
-    weightKg: 16.6,
-    percentage: 20,
-    color: "#2563eb", // Blue
+    weightKg: 0,
+    percentage: 0,
+    color: "#2563eb",
     stroke: "#ffffff",
     dotColor: "#2563eb",
     timing: "07:30 AM - 10:00 AM",
   },
   {
     name: "Lunch",
-    weightKg: 24.9,
-    percentage: 30,
-    color: "#fbf6ee", // White / Soft Cream from sample pic
+    weightKg: 0,
+    percentage: 0,
+    color: "#fbf6ee",
     stroke: "#e2e8f0",
     dotColor: "#fbf6ee",
     dotBorder: "1.5px solid #94a3b8",
@@ -100,26 +100,24 @@ const DAILY_WASTE_DATA: WasteItem[] = [
     name: "Snack",
     weightKg: 0,
     percentage: 0,
-    color: "#c026d3", // Snack signature purple
+    color: "#c026d3",
     stroke: "#ffffff",
     dotColor: "#c026d3",
     timing: "04:30 PM - 06:00 PM",
   },
   {
     name: "Dinner",
-    weightKg: 41.5,
-    percentage: 50,
-    color: "#f36f21", // Website signature orange
+    weightKg: 0,
+    percentage: 0,
+    color: "#f36f21",
     stroke: "#ffffff",
     dotColor: "#f36f21",
     timing: "07:30 PM - 10:00 PM",
   },
 ];
 
-const TOTAL_WASTE_KG = 83;
-
 // ============================================================
-// MONTHLY MEAL ACCESS DATASET (12 Months, 4 Grouped Sessions)
+// MONTHLY MEAL ACCESS DATASET (Derived from live QR scans only)
 // ============================================================
 interface MonthlyMealRecord {
   month: string;
@@ -130,20 +128,43 @@ interface MonthlyMealRecord {
   dinner: number;
 }
 
-const MONTHLY_MEAL_ACCESS_DATA: MonthlyMealRecord[] = [
-  { month: "Jan", fullName: "January", breakfast: 5, lunch: 29, snacks: 7, dinner: 28 },
-  { month: "Feb", fullName: "February", breakfast: 4, lunch: 27, snacks: 6, dinner: 26 },
-  { month: "Mar", fullName: "March", breakfast: 5, lunch: 30, snacks: 8, dinner: 29 },
-  { month: "Apr", fullName: "April", breakfast: 4, lunch: 29, snacks: 7, dinner: 28 },
-  { month: "May", fullName: "May", breakfast: 3, lunch: 20, snacks: 4, dinner: 19 },
-  { month: "Jun", fullName: "June", breakfast: 1, lunch: 6, snacks: 1, dinner: 6 },
-  { month: "Jul", fullName: "July", breakfast: 2, lunch: 15, snacks: 3, dinner: 14 },
-  { month: "Aug", fullName: "August", breakfast: 5, lunch: 31, snacks: 8, dinner: 30 },
-  { month: "Sep", fullName: "September", breakfast: 4, lunch: 30, snacks: 7, dinner: 29 },
-  { month: "Oct", fullName: "October", breakfast: 5, lunch: 28, snacks: 6, dinner: 28 },
-  { month: "Nov", fullName: "November", breakfast: 4, lunch: 30, snacks: 7, dinner: 30 },
-  { month: "Dec", fullName: "December", breakfast: 4, lunch: 24, snacks: 5, dinner: 22 },
+const EMPTY_MONTHLY_MEAL_ACCESS_DATA: MonthlyMealRecord[] = [
+  { month: "Jan", fullName: "January", breakfast: 0, lunch: 0, snacks: 0, dinner: 0 },
+  { month: "Feb", fullName: "February", breakfast: 0, lunch: 0, snacks: 0, dinner: 0 },
+  { month: "Mar", fullName: "March", breakfast: 0, lunch: 0, snacks: 0, dinner: 0 },
+  { month: "Apr", fullName: "April", breakfast: 0, lunch: 0, snacks: 0, dinner: 0 },
+  { month: "May", fullName: "May", breakfast: 0, lunch: 0, snacks: 0, dinner: 0 },
+  { month: "Jun", fullName: "June", breakfast: 0, lunch: 0, snacks: 0, dinner: 0 },
+  { month: "Jul", fullName: "July", breakfast: 0, lunch: 0, snacks: 0, dinner: 0 },
+  { month: "Aug", fullName: "August", breakfast: 0, lunch: 0, snacks: 0, dinner: 0 },
+  { month: "Sep", fullName: "September", breakfast: 0, lunch: 0, snacks: 0, dinner: 0 },
+  { month: "Oct", fullName: "October", breakfast: 0, lunch: 0, snacks: 0, dinner: 0 },
+  { month: "Nov", fullName: "November", breakfast: 0, lunch: 0, snacks: 0, dinner: 0 },
+  { month: "Dec", fullName: "December", breakfast: 0, lunch: 0, snacks: 0, dinner: 0 },
 ];
+
+function computeMonthlyFromScans(scans: LiveScanRecord[], year: string): MonthlyMealRecord[] {
+  const buckets = EMPTY_MONTHLY_MEAL_ACCESS_DATA.map((m) => ({ ...m }));
+  for (const scan of scans) {
+    if (scan.verified === false) continue;
+    const raw = scan.dateKey || "";
+    const parts = raw.split("-").map(Number);
+    if (parts.length !== 3 || parts.some(Number.isNaN)) continue;
+    if (String(parts[0]) !== year) continue;
+    const monthIdx = parts[1] - 1;
+    if (monthIdx < 0 || monthIdx > 11) continue;
+    const label = (scan.mealName || "").toLowerCase();
+    if (label.includes("breakfast")) buckets[monthIdx].breakfast += 1;
+    else if (label.includes("lunch")) buckets[monthIdx].lunch += 1;
+    else if (label.includes("snack")) buckets[monthIdx].snacks += 1;
+    else if (label.includes("dinner")) buckets[monthIdx].dinner += 1;
+  }
+  return buckets;
+}
+
+const DAILY_WASTE_DATA = EMPTY_WASTE_DATA;
+const TOTAL_WASTE_KG = 0;
+const MONTHLY_MEAL_ACCESS_DATA = EMPTY_MONTHLY_MEAL_ACCESS_DATA;
 
 const ATTENDANCE_STORAGE_KEY = "student_meal_attendance_records";
 
@@ -165,9 +186,10 @@ export default function MealAnalyticsPage() {
 
   // Student identity & AI Meal Plan Advisor state
   const [isPortalCleared, setIsPortalCleared] = useState<boolean>(false);
-  const [studentName, setStudentName] = useState<string>("Tharun Neela");
+  const [studentName, setStudentName] = useState<string>("Student");
   const [currentPlan, setCurrentPlan] = useState<MealPlanType>("4 Meal");
   const [liveScans, setLiveScans] = useState<LiveScanRecord[]>([]);
+  const [liveWasteTotalKg, setLiveWasteTotalKg] = useState<number>(0);
   const [isAnalyzingPlan, setIsAnalyzingPlan] = useState<boolean>(false);
   const [planRecommendation, setPlanRecommendation] = useState<MealPlanRecommendation>(() =>
     analyzeMealHistoryLocally({
@@ -177,99 +199,53 @@ export default function MealAnalyticsPage() {
     })
   );
 
+  const liveMonthlyData = useMemo(
+    () => computeMonthlyFromScans(liveScans, selectedYear),
+    [liveScans, selectedYear]
+  );
+
+  // Honest real-time KPI counts derived strictly from verified QR scans & live waste
+  const counts = useMemo(() => {
+    if (isPortalCleared) {
+      return { accessed: 0, missed: 0, moneyLost: 0, waste: 0, attendance: 0 };
+    }
+    const accessed = liveScans.filter((s) => s.verified !== false).length;
+    const missed = liveScans.filter((s) => s.verified === false).length;
+    const total = accessed + missed;
+    return {
+      accessed,
+      missed,
+      moneyLost: missed * 50,
+      waste: liveWasteTotalKg,
+      attendance: total > 0 ? Math.round((accessed / total) * 100) : 0,
+    };
+  }, [isPortalCleared, liveScans, liveWasteTotalKg]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch(`${getApiBaseUrl()}/waste/overview`, { cache: "no-store" });
+        const json = await res.json().catch(() => ({}));
+        if (!cancelled && res.ok && json?.success && json?.data) {
+          const total = Math.round(Number(json.data.summary?.todayKg ?? json.data.todayTotalKg ?? 0));
+          setLiveWasteTotalKg(Number.isFinite(total) ? Math.max(0, total) : 0);
+        }
+      } catch {
+        // leave honest 0 if offline
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Interactive AI Bot Chat modal state
   const chatMsgIdRef = useRef<number>(0);
   const [showBotModal, setShowBotModal] = useState<boolean>(false);
   const [chatInput, setChatInput] = useState<string>("");
   const [isChatLoading, setIsChatLoading] = useState<boolean>(false);
   const [chatMessages, setChatMessages] = useState<BotChatMessage[]>([]);
-
-  // Simultaneous rapid count-up state for cards & donut graph
-  const [counts, setCounts] = useState({
-    accessed: 0,
-    missed: 0,
-    moneyLost: 0,
-    waste: 0,
-    attendance: 0,
-  });
-
-  useEffect(() => {
-    if (isPortalCleared) {
-      let cancelled = false;
-      void Promise.resolve().then(() => {
-        if (!cancelled) {
-          setCounts({
-            accessed: 0,
-            missed: 0,
-            moneyLost: 0,
-            waste: 0,
-            attendance: 0,
-          });
-        }
-      });
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    const prefersReducedMotion =
-      typeof window !== "undefined" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-    if (prefersReducedMotion) {
-      const id = requestAnimationFrame(() => {
-        setCounts({
-          accessed: 170,
-          missed: 30,
-          moneyLost: 1500,
-          waste: 83,
-          attendance: 80,
-        });
-      });
-      return () => cancelAnimationFrame(id);
-    }
-
-    const duration = 1200; // 1.2s rapid simultaneous counter
-    let animationFrameId: number;
-    let startTimestamp: number | null = null;
-
-    const step = (timestamp: number) => {
-      if (!startTimestamp) startTimestamp = timestamp;
-      const elapsed = timestamp - startTimestamp;
-      const progress = Math.min(elapsed / duration, 1);
-
-      // easeOutCubic: rapid initial surge, smoothly decelerates into final numbers
-      const ease = 1 - Math.pow(1 - progress, 3);
-
-      setCounts({
-        accessed: Math.round(ease * 170),
-        missed: Math.round(ease * 30),
-        moneyLost: Math.round(ease * 1500),
-        waste: Math.round(ease * 83),
-        attendance: Math.round(ease * 80),
-      });
-
-      if (progress < 1) {
-        animationFrameId = requestAnimationFrame(step);
-      } else {
-        setCounts({
-          accessed: 170,
-          missed: 30,
-          moneyLost: 1500,
-          waste: 83,
-          attendance: 80,
-        });
-      }
-    };
-
-    animationFrameId = requestAnimationFrame(step);
-
-    return () => {
-      if (animationFrameId) {
-        cancelAnimationFrame(animationFrameId);
-      }
-    };
-  }, [isPortalCleared]);
 
   const runAiMealPlanAnalysis = useCallback(
     async (scans: LiveScanRecord[], plan: MealPlanType, name: string) => {
@@ -342,12 +318,12 @@ export default function MealAnalyticsPage() {
       if (!active) return;
       setIsPortalCleared(false);
 
-      let resolvedName = "Tharun Neela";
+      let resolvedName = "Student";
       let resolvedPlan: MealPlanType = "4 Meal";
       let scans: LiveScanRecord[] = [];
 
       try {
-        const userId = localStorage.getItem("lpu_user_id") || "12204918";
+        const userId = localStorage.getItem("lpu_user_id") || "";
         const storedName = localStorage.getItem("lpu_user_name");
         const localStudents = loadStoredStudents();
         const matchedStudent = localStudents.find(
@@ -678,19 +654,9 @@ export default function MealAnalyticsPage() {
             </div>
           </div>
 
-          {/* Grouped Bar Chart Render (Code-Split & Dynamically Loaded) */}
+          {/* Grouped Bar Chart Render (Derived strictly from live verified QR scans) */}
           <MealAnalyticsChart
-            data={
-              isPortalCleared
-                ? MONTHLY_MEAL_ACCESS_DATA.map((m) => ({
-                    ...m,
-                    breakfast: 0,
-                    lunch: 0,
-                    snacks: 0,
-                    dinner: 0,
-                  }))
-                : MONTHLY_MEAL_ACCESS_DATA
-            }
+            data={isPortalCleared ? EMPTY_MONTHLY_MEAL_ACCESS_DATA : liveMonthlyData}
             selectedFilter={selectedFilter}
           />
         </div>
@@ -776,13 +742,11 @@ export default function MealAnalyticsPage() {
                 <polyline points="17 6 23 6 23 12" />
               </svg>
               <span>
-                {isPortalCleared ? (
-                  "Student meal data cleared"
-                ) : (
-                  <>
-                    Attendance is <strong className={styles.gaugeHighlight}>8.5%</strong> more than last Month
-                  </>
-                )}
+                {isPortalCleared
+                  ? "Student meal data cleared"
+                  : liveScans.length === 0
+                    ? "No verified QR scans recorded yet"
+                    : `Based on ${liveScans.length} verified QR scan${liveScans.length === 1 ? "" : "s"}`}
               </span>
             </div>
           </div>
@@ -929,9 +893,9 @@ export default function MealAnalyticsPage() {
               viewBox="0 0 210 210"
               className={styles.donutSvg}
               role="img"
-              aria-label="Daily food wastage donut chart showing 83kg across Dinner, Lunch, and Breakfast"
+              aria-label={`Daily food wastage donut chart showing ${counts.waste} kg logged today`}
             >
-              {isPortalCleared ? (
+              {isPortalCleared || counts.waste <= 0 ? (
                 <circle
                   cx={cx}
                   cy={cy}
@@ -942,7 +906,7 @@ export default function MealAnalyticsPage() {
                 />
               ) : (
                 <>
-                  {/* Dinner Slice: Orange (50%) on Right */}
+                  {/* Dinner Slice */}
                   <path
                     d={orangePath}
                     fill="#f36f21"
@@ -955,10 +919,10 @@ export default function MealAnalyticsPage() {
                       opacity: hoveredSlice && hoveredSlice !== "Dinner" ? 0.6 : 1,
                     }}
                   >
-                    <title>Dinner: 41.5 kg (50%)</title>
+                    <title>Total Today: {counts.waste} kg</title>
                   </path>
 
-                  {/* Lunch Slice: White/Cream (30%) on Bottom-Left */}
+                  {/* Lunch Slice */}
                   <path
                     d={whitePath}
                     fill="#fbf6ee"
@@ -970,11 +934,9 @@ export default function MealAnalyticsPage() {
                     style={{
                       opacity: hoveredSlice && hoveredSlice !== "Lunch" ? 0.6 : 1,
                     }}
-                  >
-                    <title>Lunch: 24.9 kg (30%)</title>
-                  </path>
+                  />
 
-                  {/* Breakfast Slice: Blue (20%) on Top-Left */}
+                  {/* Breakfast Slice */}
                   <path
                     d={bluePath}
                     fill="#2563eb"
@@ -986,14 +948,12 @@ export default function MealAnalyticsPage() {
                     style={{
                       opacity: hoveredSlice && hoveredSlice !== "Breakfast" ? 0.6 : 1,
                     }}
-                  >
-                    <title>Breakfast: 16.6 kg (20%)</title>
-                  </path>
+                  />
                 </>
               )}
             </svg>
 
-            {/* Centered Total Stat ("Daily Wastage" removed above 83) */}
+            {/* Centered Total Stat */}
             <div className={styles.chartCenterOverlay}>
               <span className={styles.centerNumber}>{counts.waste}</span>
               <span className={styles.centerUnit}>kg</span>
@@ -1002,7 +962,9 @@ export default function MealAnalyticsPage() {
 
           {/* Subtitle / Context Note */}
           <p className={styles.subtitleNote}>
-            Daily mess food waste reduced by 14% today!
+            {counts.waste > 0
+              ? `Live waste logged today: ${counts.waste} kg across dining halls.`
+              : "No food waste logged today yet."}
           </p>
 
           {/* More Information Button */}

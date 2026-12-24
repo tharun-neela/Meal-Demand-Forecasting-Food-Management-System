@@ -246,7 +246,7 @@ export default function AdminMenuManagementPage() {
       if (!sourceHostel) throw new Error(`Source hostel "${payload.copyFromHostelId}" not found.`);
       weeks = cloneMenusList([sourceHostel])[0].weeks.map((w) => ({
         ...w,
-        updatedBy: "Dr. Neeraj Kumar (Admin)",
+        updatedBy: "Mess Administrator",
         updatedAt: new Date().toISOString(),
       }));
       activeWeekId = sourceHostel.activeWeekId || weeks[0]?.weekId || "Week-01";
@@ -256,7 +256,7 @@ export default function AdminMenuManagementPage() {
           weekId: activeWeekId,
           weekLabel: payload.initialWeekLabel.trim() || activeWeekId,
           notes: "",
-          updatedBy: "Dr. Neeraj Kumar (Admin)",
+          updatedBy: "Mess Administrator",
           updatedAt: new Date().toISOString(),
           days: createEmptyDaysLocal(),
         },
@@ -313,7 +313,7 @@ export default function AdminMenuManagementPage() {
       weekId: cleanWeekId,
       weekLabel: payload.weekLabel.trim() || cleanWeekId,
       notes: payload.notes.trim(),
-      updatedBy: "Dr. Neeraj Kumar (Admin)",
+      updatedBy: "Mess Administrator",
       updatedAt: new Date().toISOString(),
       days,
     };
@@ -364,7 +364,7 @@ export default function AdminMenuManagementPage() {
                   weekId: cleanNewId,
                   weekLabel: payload.weekLabel.trim() || cleanNewId,
                   notes: payload.notes.trim(),
-                  updatedBy: "Dr. Neeraj Kumar (Admin)",
+                  updatedBy: "Mess Administrator",
                   updatedAt: new Date().toISOString(),
                 }
               : w
@@ -386,7 +386,7 @@ export default function AdminMenuManagementPage() {
               activeWeekId: weekId,
               weeks: h.weeks.map((w) =>
                 w.weekId === weekId
-                  ? { ...w, updatedBy: "Dr. Neeraj Kumar (Admin)", updatedAt: new Date().toISOString() }
+                  ? { ...w, updatedBy: "Mess Administrator", updatedAt: new Date().toISOString() }
                   : w
               ),
             }
@@ -439,7 +439,7 @@ export default function AdminMenuManagementPage() {
                   ? {
                       ...w,
                       weekLabel: clean,
-                      updatedBy: "Dr. Neeraj Kumar (Admin)",
+                      updatedBy: "Mess Administrator",
                       updatedAt: new Date().toISOString(),
                     }
                   : w
@@ -462,7 +462,7 @@ export default function AdminMenuManagementPage() {
             const merged = normalizeDishList([...(w.days[day]?.[mealType] || []), ...dishes]);
             return {
               ...w,
-              updatedBy: "Dr. Neeraj Kumar (Admin)",
+              updatedBy: "Mess Administrator",
               updatedAt: new Date().toISOString(),
               days: {
                 ...w.days,
@@ -501,7 +501,7 @@ export default function AdminMenuManagementPage() {
             existing[index] = cleanNew;
             return {
               ...w,
-              updatedBy: "Dr. Neeraj Kumar (Admin)",
+              updatedBy: "Mess Administrator",
               updatedAt: new Date().toISOString(),
               days: {
                 ...w.days,
@@ -534,7 +534,7 @@ export default function AdminMenuManagementPage() {
             const nextDishes = (w.days[day]?.[mealType] || []).filter((_, i) => i !== index);
             return {
               ...w,
-              updatedBy: "Dr. Neeraj Kumar (Admin)",
+              updatedBy: "Mess Administrator",
               updatedAt: new Date().toISOString(),
               days: {
                 ...w.days,
@@ -562,7 +562,7 @@ export default function AdminMenuManagementPage() {
             if (w.weekId !== currentWeek.weekId) return w;
             return {
               ...w,
-              updatedBy: "Dr. Neeraj Kumar (Admin)",
+              updatedBy: "Mess Administrator",
               updatedAt: new Date().toISOString(),
               days: {
                 ...w.days,
@@ -613,7 +613,7 @@ export default function AdminMenuManagementPage() {
               w.weekId === confirmState.weekId
                 ? {
                     ...w,
-                    updatedBy: "Dr. Neeraj Kumar (Admin)",
+                    updatedBy: "Mess Administrator",
                     updatedAt: new Date().toISOString(),
                     days: {
                       ...w.days,
@@ -640,7 +640,7 @@ export default function AdminMenuManagementPage() {
               w.weekId === confirmState.weekId
                 ? {
                     ...w,
-                    updatedBy: "Dr. Neeraj Kumar (Admin)",
+                    updatedBy: "Mess Administrator",
                     updatedAt: new Date().toISOString(),
                     days: {
                       ...w.days,

@@ -18,88 +18,7 @@ export interface DiningHall {
   managers?: DiningHallManager[];
 }
 
-export const DEFAULT_DINING_HALLS: DiningHall[] = [
-  {
-    id: "bh-01",
-    name: "BH-01 Mess",
-    status: "Active",
-    capacity: 2000,
-    registered: 1500,
-    staff: 15,
-    managers: [
-      {
-        uid: "MM-101",
-        name: "Mr. Ramesh Verma",
-        phone: "+91 98765 10101",
-        salary: 52000,
-      },
-    ],
-  },
-  {
-    id: "bh-02",
-    name: "BH-02 Mess",
-    status: "Active",
-    capacity: 1500,
-    registered: 1200,
-    staff: 12,
-    managers: [
-      {
-        uid: "MM-201",
-        name: "Mr. Manoj Kumar",
-        phone: "+91 98765 20101",
-        salary: 50000,
-      },
-    ],
-  },
-  {
-    id: "bh-03",
-    name: "BH-03 Mess",
-    status: "Active",
-    capacity: 1800,
-    registered: 1100,
-    staff: 14,
-    managers: [
-      {
-        uid: "MM-301",
-        name: "Mr. Amit Sharma",
-        phone: "+91 98765 30101",
-        salary: 51000,
-      },
-    ],
-  },
-  {
-    id: "bh-04",
-    name: "BH-04 Mess",
-    status: "Active",
-    capacity: 2500,
-    registered: 1950,
-    staff: 18,
-    managers: [
-      {
-        uid: "MM-401",
-        name: "Mr. Deepak Mishra",
-        phone: "+91 98765 40101",
-        salary: 54000,
-      },
-    ],
-  },
-  {
-    id: "bh-05",
-    name: "BH-05 Mess",
-    status: "Active",
-    capacity: 2200,
-    registered: 1400,
-    staff: 16,
-    managers: [
-      {
-        uid: "MM-501",
-        name: "Mr. Anil Kapoor",
-        phone: "+91 98765 50101",
-        salary: 51500,
-      },
-    ],
-  },
-];
+export const DEFAULT_DINING_HALLS: DiningHall[] = [];
 
 export const DINING_HALLS_STORAGE_KEY = "mess_admin_dining_halls";
 
@@ -107,12 +26,7 @@ function normalizeHallList(rawList: unknown[]): DiningHall[] {
   return rawList.map((raw) => {
     const item = raw as Partial<DiningHall> & { hallId?: string };
     const id = String(item.id || item.hallId || "").trim() || `hall-${Date.now()}`;
-    const matchedDefault = DEFAULT_DINING_HALLS.find(
-      (d) => d.id.toLowerCase() === id.toLowerCase()
-    );
-    const managers = Array.isArray(item.managers)
-      ? item.managers
-      : matchedDefault?.managers || [];
+    const managers = Array.isArray(item.managers) ? item.managers : [];
     return {
       id,
       name: String(item.name || id).trim(),
@@ -127,20 +41,19 @@ function normalizeHallList(rawList: unknown[]): DiningHall[] {
 }
 
 export function loadDiningHalls(): DiningHall[] {
-  if (typeof window === "undefined") return DEFAULT_DINING_HALLS;
+  if (typeof window === "undefined") return [];
   try {
     const stored = localStorage.getItem(DINING_HALLS_STORAGE_KEY);
     if (stored) {
       const parsed = JSON.parse(stored);
-      if (Array.isArray(parsed) && parsed.length > 0) {
+      if (Array.isArray(parsed)) {
         return normalizeHallList(parsed);
       }
     }
-    localStorage.setItem(DINING_HALLS_STORAGE_KEY, JSON.stringify(DEFAULT_DINING_HALLS));
   } catch {
     // ignore storage errors
   }
-  return DEFAULT_DINING_HALLS;
+  return [];
 }
 
 export function createCleanHallId(name: string, existing: DiningHall[]): string {

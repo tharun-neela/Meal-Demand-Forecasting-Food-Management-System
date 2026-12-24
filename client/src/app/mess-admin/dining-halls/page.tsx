@@ -7,7 +7,6 @@ import {
   createCleanHallId,
   DiningHall,
   DiningHallManager,
-  DEFAULT_DINING_HALLS,
   DINING_HALLS_STORAGE_KEY,
   fetchAndSyncDiningHallsFromServer,
   loadDiningHalls,
@@ -34,7 +33,7 @@ const DeleteHallModal = dynamic(() => import("./DeleteHallModal"), { ssr: false 
 export type { DiningHall };
 
 export default function DiningHallsPage() {
-  const [halls, setHalls] = useState<DiningHall[]>(DEFAULT_DINING_HALLS);
+  const [halls, setHalls] = useState<DiningHall[]>([]);
   const [openKebabId, setOpenKebabId] = useState<string | null>(null);
 
   // Modal States

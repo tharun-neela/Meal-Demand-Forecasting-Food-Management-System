@@ -28,7 +28,6 @@ import { loadDiningHalls } from "../dining-halls/diningHallsData";
 import {
   addStaffMemberOnServer,
   clearLocalDiningHallManagers,
-  DEFAULT_STAFF,
   deleteAllStaffOnServer,
   deleteStaffMemberOnServer,
   fetchAndSyncStaffFromServer,
@@ -49,14 +48,8 @@ type SortDirection = "asc" | "desc";
 type EditableField = "uid" | "name" | "phone" | "salary";
 
 export default function StaffPage() {
-  const [staffList, setStaffList] = useState<StaffRecord[]>(DEFAULT_STAFF);
-  const [configuredHalls, setConfiguredHalls] = useState<string[]>([
-    "BH-01 Mess",
-    "BH-02 Mess",
-    "BH-03 Mess",
-    "BH-04 Mess",
-    "BH-05 Mess",
-  ]);
+  const [staffList, setStaffList] = useState<StaffRecord[]>([]);
+  const [configuredHalls, setConfiguredHalls] = useState<string[]>([]);
 
   // Search & Filter State
   const [uidSearch, setUidSearch] = useState("");

@@ -26,7 +26,6 @@ import { loadDiningHalls } from "../dining-halls/diningHallsData";
 import {
   addStudentOnServer,
   clearAllStoredStudents,
-  DEFAULT_STUDENTS,
   deleteAllStudentsOnServer,
   deleteSingleStudentOnServer,
   fetchAndSyncStudentsFromServer,
@@ -62,14 +61,8 @@ function mealBadgeStyle(mealType: MealPlanType): string {
 }
 
 export default function StudentsPage() {
-  const [students, setStudents] = useState<StudentRecord[]>(DEFAULT_STUDENTS);
-  const [configuredHalls, setConfiguredHalls] = useState<string[]>([
-    "BH-01 Mess",
-    "BH-02 Mess",
-    "BH-03 Mess",
-    "BH-04 Mess",
-    "BH-05 Mess",
-  ]);
+  const [students, setStudents] = useState<StudentRecord[]>([]);
+  const [configuredHalls, setConfiguredHalls] = useState<string[]>([]);
 
   // Search & Filter State
   const [regSearch, setRegSearch] = useState("");

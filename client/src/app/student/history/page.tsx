@@ -21,170 +21,7 @@ export interface MealHistoryItem {
   token: string; // "Token #8812"
 }
 
-// Historical records faithfully replicating the reference figure
-const REFERENCE_HISTORICAL_RECORDS: MealHistoryItem[] = [
-  {
-    id: "rec-1",
-    mealType: "Breakfast",
-    status: "Approved",
-    dateFormatted: "August 18,",
-    timeFormatted: "08:15 AM",
-    rawDate: "2026-08-18",
-    messHall: "BH-01",
-    token: "Token #8812",
-  },
-  {
-    id: "rec-2",
-    mealType: "Lunch",
-    status: "Not Approved",
-    dateFormatted: "June 22,",
-    timeFormatted: "12:45 PM",
-    rawDate: "2026-06-22",
-    messHall: "BH-02",
-    token: "Token #8813",
-  },
-  {
-    id: "rec-3",
-    mealType: "Dinner",
-    status: "Approved",
-    dateFormatted: "May 11,",
-    timeFormatted: "07:30 PM",
-    rawDate: "2026-05-11",
-    messHall: "Central Mess",
-    token: "Token #8814",
-  },
-  {
-    id: "rec-4",
-    mealType: "Breakfast",
-    status: "Fraud",
-    dateFormatted: "April 20,",
-    timeFormatted: "08:30 AM",
-    rawDate: "2026-04-20",
-    messHall: "BH-03",
-    token: "Token #8815",
-  },
-  {
-    id: "rec-5",
-    mealType: "Lunch",
-    status: "Approved",
-    dateFormatted: "April 18,",
-    timeFormatted: "01:15 PM",
-    rawDate: "2026-04-18",
-    messHall: "GH-01",
-    token: "Token #8816",
-  },
-  {
-    id: "rec-6",
-    mealType: "Dinner",
-    status: "Not Approved",
-    dateFormatted: "March 8,",
-    timeFormatted: "08:00 PM",
-    rawDate: "2026-03-08",
-    messHall: "Central Mess",
-    token: "Token #8817",
-  },
-  {
-    id: "rec-7",
-    mealType: "Snacks",
-    status: "Approved",
-    dateFormatted: "March 2,",
-    timeFormatted: "04:30 PM",
-    rawDate: "2026-03-02",
-    messHall: "BH-02",
-    token: "Token #8818",
-  },
-  {
-    id: "rec-8",
-    mealType: "Dinner",
-    status: "Approved",
-    dateFormatted: "Feb 19,",
-    timeFormatted: "07:45 PM",
-    rawDate: "2026-02-19",
-    messHall: "GH-02",
-    token: "Token #8819",
-  },
-  // Additional pages records
-  {
-    id: "rec-9",
-    mealType: "Breakfast",
-    status: "Approved",
-    dateFormatted: "Feb 10,",
-    timeFormatted: "08:20 AM",
-    rawDate: "2026-02-10",
-    messHall: "BH-01",
-    token: "Token #8820",
-  },
-  {
-    id: "rec-10",
-    mealType: "Lunch",
-    status: "Approved",
-    dateFormatted: "Jan 28,",
-    timeFormatted: "12:50 PM",
-    rawDate: "2026-01-28",
-    messHall: "BH-02",
-    token: "Token #8821",
-  },
-  {
-    id: "rec-11",
-    mealType: "Dinner",
-    status: "Not Approved",
-    dateFormatted: "Jan 22,",
-    timeFormatted: "08:15 PM",
-    rawDate: "2026-01-22",
-    messHall: "Central Mess",
-    token: "Token #8822",
-  },
-  {
-    id: "rec-12",
-    mealType: "Snacks",
-    status: "Approved",
-    dateFormatted: "Jan 16,",
-    timeFormatted: "05:10 PM",
-    rawDate: "2026-01-16",
-    messHall: "BH-03",
-    token: "Token #8823",
-  },
-  {
-    id: "rec-13",
-    mealType: "Breakfast",
-    status: "Approved",
-    dateFormatted: "Jan 12,",
-    timeFormatted: "08:45 AM",
-    rawDate: "2026-01-12",
-    messHall: "GH-01",
-    token: "Token #8824",
-  },
-  {
-    id: "rec-14",
-    mealType: "Lunch",
-    status: "Approved",
-    dateFormatted: "Jan 05,",
-    timeFormatted: "01:20 PM",
-    rawDate: "2026-01-05",
-    messHall: "BH-01",
-    token: "Token #8825",
-  },
-  {
-    id: "rec-15",
-    mealType: "Dinner",
-    status: "Approved",
-    dateFormatted: "Jan 02,",
-    timeFormatted: "07:55 PM",
-    rawDate: "2026-01-02",
-    messHall: "Central Mess",
-    token: "Token #8826",
-  },
-  {
-    id: "rec-16",
-    mealType: "Breakfast",
-    status: "Not Approved",
-    dateFormatted: "Dec 30,",
-    timeFormatted: "09:05 AM",
-    rawDate: "2025-12-30",
-    messHall: "BH-02",
-    token: "Token #8827",
-  },
-];
+const REFERENCE_HISTORICAL_RECORDS: MealHistoryItem[] = [];
 
 const STORAGE_KEY = "student_meal_attendance_records";
 const PAGE_SIZE = 8;
@@ -778,26 +615,32 @@ export default function MealHistoryPage() {
             </svg>
           </button>
 
-          {/* Page numbers: 1 2 3 4 5 ... 99 */}
+          {/* Dynamic page numbers based on real record count */}
           <div className={styles.paginationCenter}>
-            {[1, 2, 3, 4, 5].map((pageNum) => (
-              <button
-                key={pageNum}
-                type="button"
-                className={`${styles.pageBtn} ${currentPage === pageNum ? styles.pageBtnActive : ""}`}
-                onClick={() => handlePageSelect(pageNum)}
-              >
-                {pageNum}
-              </button>
-            ))}
-            <span className={styles.pageEllipsis}>...</span>
-            <button
-              type="button"
-              className={`${styles.pageBtn} ${currentPage === 99 ? styles.pageBtnActive : ""}`}
-              onClick={() => handlePageSelect(99)}
-            >
-              99
-            </button>
+            {Array.from({ length: totalPages }, (_, idx) => idx + 1)
+              .slice(0, 7)
+              .map((pageNum) => (
+                <button
+                  key={pageNum}
+                  type="button"
+                  className={`${styles.pageBtn} ${currentPage === pageNum ? styles.pageBtnActive : ""}`}
+                  onClick={() => handlePageSelect(pageNum)}
+                >
+                  {pageNum}
+                </button>
+              ))}
+            {totalPages > 7 && (
+              <>
+                <span className={styles.pageEllipsis}>...</span>
+                <button
+                  type="button"
+                  className={`${styles.pageBtn} ${currentPage === totalPages ? styles.pageBtnActive : ""}`}
+                  onClick={() => handlePageSelect(totalPages)}
+                >
+                  {totalPages}
+                </button>
+              </>
+            )}
           </div>
 
           {/* Next Page Arrow */}

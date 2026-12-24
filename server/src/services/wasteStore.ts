@@ -3,7 +3,7 @@ import { WasteCategory, WasteLog, WasteRepurposeStatus } from '../models/WasteLo
 import { KitchenPrepLog } from '../models/KitchenPrepLog';
 import { AppState } from '../models/AppState';
 import { ensureMongoConnected } from '../config/requireMongo';
-import { INITIAL_DINING_HALLS, listDiningHalls } from './diningHallStore';
+import { listDiningHalls } from './diningHallStore';
 import { sameDiningHall } from './staffStore';
 
 export interface WasteLogDTO {
@@ -266,8 +266,7 @@ export async function getAdminWasteOverview(): Promise<AdminWasteOverviewDTO> {
       .lean(),
   ]);
 
-  const knownHalls =
-    hallsResult.data.length > 0 ? hallsResult.data : INITIAL_DINING_HALLS;
+  const knownHalls = hallsResult.data;
 
   const hallMetaList = knownHalls.map((h) => ({
     hallId: String(h.id || h.hallId).trim(),
